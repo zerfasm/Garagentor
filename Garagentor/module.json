@@ -1,0 +1,18 @@
+{
+    "id": "{64A735FF-7B17-4E2E-82F3-8153D45B25F1}",
+    "name": "Garagentor",
+    "type": 3,
+    "vendor": "",
+    "aliases": [
+        "Garagentor (Impuls, Anruf, Lüftung)"
+    ],
+    "parentRequirements": [
+        "{79827379-F36E-4ADA-8A95-5F8D1DC92FA9}"
+    ],
+    "childRequirements": [],
+    "implemented": [
+        "{018EF6B5-AB94-40C6-AA53-46943E824ACF}"
+    ],
+    "prefix": "GAR",
+    "url": ""
+}

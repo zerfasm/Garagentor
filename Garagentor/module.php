@@ -1,0 +1,1318 @@
+<?php
+
+declare(strict_types=1);
+
+/**
+ * Garagentor-Modul für IP-Symcon
+ *
+ * Steuert ein Garagentor über einen HomeMatic-Schaltaktor (Impuls auf den Schalteingang
+ * des Antriebs), führt den Torzustand über einen Zustandsautomaten nach (Impulsfolge
+ * Auf-Stopp-Zu-Stopp, Laufzeiten, Kontaktsensor "zu" als Referenz), öffnet bei Anrufen
+ * freigegebener Rufnummern (FRITZ!Box-Anrufmonitor) und fährt eine Lüftungsposition
+ * über die Laufzeit an.
+ */
+class Garagentor extends IPSModule
+{
+    // Zustände
+    private const ST_CLOSED = 0;
+    private const ST_OPENING = 1;
+    private const ST_OPEN = 2;
+    private const ST_CLOSING = 3;
+    private const ST_STOPPED = 4;
+    private const ST_VENT = 5;
+    private const ST_UNKNOWN = 6;
+    private const ST_FAULT = 7;
+
+    private const STATE_NAMES = [
+        self::ST_CLOSED  => 'Geschlossen',
+        self::ST_OPENING => 'Öffnet',
+        self::ST_OPEN    => 'Offen',
+        self::ST_CLOSING => 'Schließt',
+        self::ST_STOPPED => 'Gestoppt',
+        self::ST_VENT    => 'Lüftung',
+        self::ST_UNKNOWN => 'Unbekannt',
+        self::ST_FAULT   => 'Störung',
+    ];
+
+    // Befehle (Werte der Variable "Steuerung" und der Taster-Aktionen)
+    private const CMD_OPEN = 1;
+    private const CMD_CLOSE = 2;
+    private const CMD_STOP = 3;
+    private const CMD_VENT = 4;
+    private const CMD_TOGGLE = 5;
+    private const CMD_IMPULSE = 6;
+
+    // Antriebslogik
+    private const MODE_OPEN_STOP_CLOSE_STOP = 0;
+    private const MODE_OPEN_CLOSE = 1;
+
+    // Impulsmethode
+    private const IMPULSE_ON_TIME = 0;
+    private const IMPULSE_ON_OFF = 1;
+
+    private const CLIENT_SOCKET = '{3CFF0FD9-E306-41DB-9B5A-9D06D38576C3}';
+    private const LOG_SIZE = 50;
+    private const BUTTON_DEBOUNCE = 1.0;
+
+    // ------------------------------------------------------------------
+    // Lebenszyklus
+    // ------------------------------------------------------------------
+
+    public function Create()
+    {
+        parent::Create();
+
+        // Geräte
+        $this->RegisterPropertyInteger('ActorID', 0);
+        $this->RegisterPropertyInteger('ImpulseMethod', self::IMPULSE_ON_TIME);
+        $this->RegisterPropertyInteger('ImpulseMs', 500);
+        $this->RegisterPropertyInteger('SensorID', 0);
+        $this->RegisterPropertyBoolean('SensorInvert', false);
+
+        // Antrieb
+        $this->RegisterPropertyInteger('DriveMode', self::MODE_OPEN_STOP_CLOSE_STOP);
+        $this->RegisterPropertyInteger('PauseMs', 1500);
+        $this->RegisterPropertyInteger('RuntimeOpen', 15000);
+        $this->RegisterPropertyInteger('RuntimeClose', 15000);
+        $this->RegisterPropertyInteger('ToleranceMs', 5000);
+        $this->RegisterPropertyInteger('ConfirmMs', 8000);
+
+        // Lüftung
+        $this->RegisterPropertyInteger('VentMs', 3000);
+        $this->RegisterPropertyInteger('LatencyMs', 0);
+
+        // Anruf
+        $this->RegisterPropertyString('FritzHost', '');
+        $this->RegisterPropertyInteger('FritzPort', 1012);
+        $this->RegisterPropertyString('TargetNumbers', '');
+        $this->RegisterPropertyString('CountryCode', '49');
+        $this->RegisterPropertyString('Whitelist', '[]');
+        $this->RegisterPropertyInteger('CallMinInterval', 60);
+        $this->RegisterPropertyInteger('CallMaxPerHour', 5);
+
+        // Taster
+        $this->RegisterPropertyString('Buttons', '[]');
+
+        // Überwachung
+        $this->RegisterPropertyInteger('OpenTooLongMin', 30);
+        $this->RegisterPropertyString('NightFrom', '22:00');
+        $this->RegisterPropertyString('NightTo', '06:00');
+
+        // Benachrichtigungskanäle
+        $this->RegisterPropertyBoolean('PushEnabled', false);
+        $this->RegisterPropertyInteger('PushVisuID', 0);
+        $this->RegisterPropertyBoolean('TelegramEnabled', false);
+        $this->RegisterPropertyString('TelegramToken', '');
+        $this->RegisterPropertyString('TelegramChatID', '');
+        $this->RegisterPropertyBoolean('PushoverEnabled', false);
+        $this->RegisterPropertyString('PushoverToken', '');
+        $this->RegisterPropertyString('PushoverUser', '');
+
+        // Benachrichtigungsereignisse
+        $this->RegisterPropertyBoolean('NotifyCallOpen', true);
+        $this->RegisterPropertyBoolean('NotifyCallRejected', false);
+        $this->RegisterPropertyBoolean('NotifyRateLimit', true);
+        $this->RegisterPropertyBoolean('NotifyOpenTooLong', true);
+        $this->RegisterPropertyBoolean('NotifyFault', true);
+        $this->RegisterPropertyBoolean('NotifyNight', true);
+        $this->RegisterPropertyBoolean('NotifyExternal', false);
+        $this->RegisterPropertyBoolean('NotifyMovement', false);
+
+        // Laufzeitdaten
+        $this->RegisterAttributeInteger('Direction', -1);
+        $this->RegisterAttributeFloat('PositionStart', 0.0);
+        $this->RegisterAttributeFloat('MotionStart', 0.0);
+        $this->RegisterAttributeFloat('LastImpulse', 0.0);
+        $this->RegisterAttributeString('Sequence', '[]');
+        $this->RegisterAttributeFloat('SeqDeadline', 0.0);
+        $this->RegisterAttributeString('Log', '[]');
+        $this->RegisterAttributeString('CallHistory', '[]');
+        $this->RegisterAttributeString('LearnMode', '');
+        $this->RegisterAttributeFloat('LearnStart', 0.0);
+        $this->RegisterAttributeString('ButtonTimes', '{}');
+
+        // Timer (rufen RequestAction mit dem Timernamen auf)
+        foreach (['SequenceTimer', 'MotionTimer', 'ConfirmTimer', 'PositionTimer', 'OpenTooLongTimer', 'ImpulseOffTimer'] as $timer) {
+            $this->RegisterTimer($timer, 0, 'IPS_RequestAction($_IPS[\'TARGET\'], \'' . $timer . '\', 0);');
+        }
+
+        $this->RequireParent(self::CLIENT_SOCKET);
+        $this->RegisterMessage(0, IPS_KERNELSTARTED);
+    }
+
+    public function ApplyChanges()
+    {
+        parent::ApplyChanges();
+
+        $this->registerProfiles();
+
+        $this->RegisterVariableInteger('Status', 'Status', 'GAR.Status', 10);
+        $this->RegisterVariableInteger('Control', 'Steuerung', 'GAR.Control', 20);
+        $this->EnableAction('Control');
+        $this->RegisterVariableInteger('Position', 'Position (geschätzt)', 'GAR.Percent', 30);
+        $this->RegisterVariableBoolean('StateSafe', 'Status verlässlich', '', 40);
+        $this->RegisterVariableBoolean('CallControl', 'Anrufsteuerung aktiv', '~Switch', 50);
+        $this->EnableAction('CallControl');
+        $this->RegisterVariableString('LastCaller', 'Letzter Anrufer', '', 60);
+        $this->RegisterVariableString('EventLog', 'Ereignisprotokoll', '~HTMLBox', 70);
+
+        if (IPS_GetKernelRunlevel() !== KR_READY) {
+            return;
+        }
+
+        // Nachrichten neu registrieren
+        foreach ($this->GetMessageList() as $senderID => $messages) {
+            foreach ($messages as $message) {
+                if ($message === VM_UPDATE) {
+                    $this->UnregisterMessage($senderID, $message);
+                }
+            }
+        }
+        foreach ($this->GetReferenceList() as $ref) {
+            $this->UnregisterReference($ref);
+        }
+
+        $actorID = $this->ReadPropertyInteger('ActorID');
+        $sensorID = $this->ReadPropertyInteger('SensorID');
+
+        if ($actorID > 0 && IPS_InstanceExists($actorID)) {
+            $this->RegisterReference($actorID);
+        }
+        if ($sensorID > 0 && IPS_VariableExists($sensorID)) {
+            $this->RegisterReference($sensorID);
+            $this->RegisterMessage($sensorID, VM_UPDATE);
+        }
+        foreach ($this->getButtons() as $button) {
+            $this->RegisterReference($button['VariableID']);
+            $this->RegisterMessage($button['VariableID'], VM_UPDATE);
+        }
+
+        if ($actorID <= 0 || !IPS_InstanceExists($actorID)) {
+            $this->SetStatus(201);
+            return;
+        }
+        if ($sensorID <= 0 || !IPS_VariableExists($sensorID)) {
+            $this->SetStatus(202);
+            return;
+        }
+        $this->SetStatus(102);
+
+        $this->initState();
+    }
+
+    public function GetConfigurationForParent()
+    {
+        $host = trim($this->ReadPropertyString('FritzHost'));
+        return json_encode([
+            'Host' => $host,
+            'Port' => $this->ReadPropertyInteger('FritzPort'),
+            'Open' => $host !== '',
+        ]);
+    }
+
+    public function MessageSink($TimeStamp, $SenderID, $Message, $Data)
+    {
+        if ($Message === IPS_KERNELSTARTED) {
+            $this->ApplyChanges();
+            return;
+        }
+        if ($Message !== VM_UPDATE) {
+            return;
+        }
+        if ($SenderID === $this->ReadPropertyInteger('SensorID')) {
+            if ($Data[1]) { // nur bei Änderung
+                $this->onSensor($this->sensorValueIsClosed($Data[0]));
+            }
+            return;
+        }
+        $this->onButton($SenderID, $Data[0]);
+    }
+
+    public function ReceiveData($JSONString)
+    {
+        $data = json_decode($JSONString);
+        if (!isset($data->Buffer)) {
+            return;
+        }
+        $buffer = $this->GetBuffer('Rx') . $data->Buffer;
+        $lines = explode("\n", $buffer);
+        $this->SetBuffer('Rx', (string) array_pop($lines));
+        foreach ($lines as $line) {
+            $line = trim($line);
+            if ($line === '') {
+                continue;
+            }
+            $this->SendDebug('Anrufmonitor', $line, 0);
+            // Format: Datum;RING;ConnectionID;Anrufer;Angerufene Nummer;Leitung;
+            $fields = explode(';', $line);
+            if (count($fields) >= 5 && $fields[1] === 'RING') {
+                $this->HandleCall($fields[3], $fields[4]);
+            }
+        }
+    }
+
+    public function RequestAction($Ident, $Value)
+    {
+        switch ($Ident) {
+            case 'Control':
+                $this->runCommand((int) $Value, 'Visualisierung');
+                break;
+            case 'CallControl':
+                $this->SetValue('CallControl', (bool) $Value);
+                $this->addLog('Visualisierung', 'Anrufsteuerung ' . ($Value ? 'aktiviert' : 'gesperrt'));
+                break;
+            case 'SequenceTimer':
+                $this->processSequence();
+                break;
+            case 'MotionTimer':
+                $this->onMotionTimer();
+                break;
+            case 'ConfirmTimer':
+                $this->onConfirmTimer();
+                break;
+            case 'PositionTimer':
+                $this->SetValue('Position', (int) round($this->currentPosition()));
+                break;
+            case 'OpenTooLongTimer':
+                $this->onOpenTooLongTimer();
+                break;
+            case 'ImpulseOffTimer':
+                $this->SetTimerInterval('ImpulseOffTimer', 0);
+                @HM_WriteValueBoolean($this->ReadPropertyInteger('ActorID'), 'STATE', false);
+                break;
+            case 'LearnClose':
+                $this->learnCloseStart();
+                break;
+            case 'LearnOpenStart':
+                $this->learnOpenStart();
+                break;
+            case 'LearnOpenStop':
+                $this->learnOpenStop();
+                break;
+            case 'TestImpulse':
+                $this->runCommand(self::CMD_IMPULSE, 'Test');
+                break;
+            case 'TestCall':
+                $this->HandleCall((string) $Value, '');
+                echo 'Testanruf ausgewertet: ' . $this->GetValue('LastCaller');
+                break;
+            case 'ClearLog':
+                $this->WriteAttributeString('Log', '[]');
+                $this->renderLog();
+                break;
+            case 'SetState':
+                // Manuelle Korrektur aus dem Formular
+                $this->cancelSequence();
+                $this->applyState((int) $Value, in_array((int) $Value, [self::ST_OPEN, self::ST_STOPPED, self::ST_VENT, self::ST_OPENING], true) ? 1 : -1);
+                $this->addLog('Formular', 'Status manuell gesetzt: ' . self::STATE_NAMES[(int) $Value]);
+                break;
+            default:
+                throw new Exception('Ungültiger Ident: ' . $Ident);
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Öffentliche Befehle (GAR_Open, GAR_Close, ...)
+    // ------------------------------------------------------------------
+
+    public function Open(): void
+    {
+        $this->runCommand(self::CMD_OPEN, 'Skript');
+    }
+
+    public function Close(): void
+    {
+        $this->runCommand(self::CMD_CLOSE, 'Skript');
+    }
+
+    public function Stop(): void
+    {
+        $this->runCommand(self::CMD_STOP, 'Skript');
+    }
+
+    public function Ventilate(): void
+    {
+        $this->runCommand(self::CMD_VENT, 'Skript');
+    }
+
+    public function Toggle(): void
+    {
+        $this->runCommand(self::CMD_TOGGLE, 'Skript');
+    }
+
+    public function Impulse(): void
+    {
+        $this->runCommand(self::CMD_IMPULSE, 'Skript');
+    }
+
+    public function GetState(): int
+    {
+        return $this->state();
+    }
+
+    /**
+     * Wertet einen eingehenden Anruf aus. Wird vom FRITZ!Box-Anrufmonitor aufgerufen,
+     * kann aber auch aus eigenen Skripten genutzt werden (z. B. andere Telefonanlage).
+     */
+    public function HandleCall(string $Caller, string $Called): void
+    {
+        $callerNorm = $this->normalizeNumber($Caller);
+        $calledNorm = $this->normalizeNumber($Called);
+        $this->SendDebug('Anruf', 'Anrufer=' . $callerNorm . ' Ziel=' . $calledNorm, 0);
+
+        // Nur Anrufe auf die Garagen-Rufnummer(n)
+        $targets = array_filter(array_map('trim', explode(',', $this->ReadPropertyString('TargetNumbers'))));
+        if (count($targets) > 0 && $Called !== '') {
+            $hit = false;
+            foreach ($targets as $target) {
+                if ($this->numberEndsWith($calledNorm, $this->normalizeNumber($target))) {
+                    $hit = true;
+                    break;
+                }
+            }
+            if (!$hit) {
+                $this->SendDebug('Anruf', 'Nicht an die Garagen-Rufnummer, ignoriert', 0);
+                return;
+            }
+        }
+
+        if ($callerNorm === '') {
+            $this->rejectCall('unbekannt', 'Rufnummer unterdrückt');
+            return;
+        }
+
+        $entry = null;
+        foreach (json_decode($this->ReadPropertyString('Whitelist'), true) ?: [] as $row) {
+            if ($this->normalizeNumber((string) ($row['Number'] ?? '')) === $callerNorm) {
+                $entry = $row;
+                break;
+            }
+        }
+        $label = $entry ? ($entry['Name'] . ' (' . $callerNorm . ')') : $callerNorm;
+
+        if (!$this->GetValue('CallControl')) {
+            $this->rejectCall($label, 'Anrufsteuerung gesperrt');
+            return;
+        }
+        if ($entry === null) {
+            $this->rejectCall($label, 'Nummer nicht freigegeben');
+            return;
+        }
+        if (empty($entry['Active'])) {
+            $this->rejectCall($label, 'Nummer deaktiviert');
+            return;
+        }
+        if (!$this->inTimeWindow((string) ($entry['From'] ?? ''), (string) ($entry['To'] ?? ''))) {
+            $this->rejectCall($label, 'außerhalb des Zeitfensters');
+            return;
+        }
+
+        // Rate-Limit
+        $now = time();
+        $history = array_values(array_filter(json_decode($this->ReadAttributeString('CallHistory'), true) ?: [], function ($t) use ($now) {
+            return $now - $t < 3600;
+        }));
+        $minInterval = $this->ReadPropertyInteger('CallMinInterval');
+        if (count($history) > 0 && $now - max($history) < $minInterval) {
+            $this->rejectCall($label, 'Wiederholung innerhalb von ' . $minInterval . ' s', false);
+            return;
+        }
+        $maxPerHour = $this->ReadPropertyInteger('CallMaxPerHour');
+        if ($maxPerHour > 0 && count($history) >= $maxPerHour) {
+            $this->SetValue('CallControl', false);
+            $this->rejectCall($label, 'Rate-Limit erreicht, Anrufsteuerung gesperrt', false);
+            $this->notify('Garage: Anrufsteuerung gesperrt', 'Mehr als ' . $maxPerHour . ' Öffnungen per Anruf in einer Stunde. Letzter Anruf: ' . $label . '. Bitte in der Visualisierung wieder freigeben.', 'NotifyRateLimit', 1);
+            return;
+        }
+
+        $state = $this->state();
+        if ($state === self::ST_OPEN || $state === self::ST_OPENING) {
+            $this->setLastCaller($label, 'Tor bereits offen');
+            $this->addLog('Anruf', $label . ': Tor ist bereits offen');
+            $this->notify('Garage', 'Anruf von ' . $label . ': Tor ist bereits offen.', 'NotifyCallOpen');
+            return;
+        }
+        if ($state === self::ST_UNKNOWN || $state === self::ST_FAULT) {
+            $this->rejectCall($label, 'Torstatus ' . self::STATE_NAMES[$state] . ', bitte vor Ort bedienen', false);
+            $this->notify('Garage: nicht geöffnet', 'Anruf von ' . $label . ' erkannt, aber der Torstatus ist ' . self::STATE_NAMES[$state] . '. Bitte das Tor einmal über den Taster schließen.', 'NotifyFault', 1);
+            return;
+        }
+
+        $history[] = $now;
+        $this->WriteAttributeString('CallHistory', json_encode($history));
+        $this->setLastCaller($label, 'geöffnet');
+        $this->runCommand(self::CMD_OPEN, 'Anruf ' . $label);
+        $this->notify('Garage geöffnet', 'Tor per Anruf von ' . $label . ' geöffnet.', 'NotifyCallOpen');
+    }
+
+    // ------------------------------------------------------------------
+    // Befehlsplanung
+    // ------------------------------------------------------------------
+
+    private function runCommand(int $command, string $source): void
+    {
+        if (!$this->lock()) {
+            $this->addLog($source, 'Befehl verworfen, Modul beschäftigt');
+            return;
+        }
+        try {
+            $this->WriteAttributeString('LearnMode', '');
+            $steps = $this->plan($command, $source);
+            if ($steps === null) {
+                return; // nichts zu tun, bereits protokolliert
+            }
+            $this->cancelSequence();
+            $this->addLog($source, $this->commandName($command) . ' (aus ' . self::STATE_NAMES[$this->state()] . ', ' . $this->countImpulses($steps) . ' Impuls(e))');
+            $this->WriteAttributeString('Sequence', json_encode($steps));
+        } finally {
+            $this->unlock();
+        }
+        $this->processSequence();
+    }
+
+    /**
+     * Liefert die Schrittfolge für einen Befehl oder null, wenn nichts zu tun ist.
+     */
+    private function plan(int $command, string $source): ?array
+    {
+        $state = $this->state();
+        $dir = $this->ReadAttributeInteger('Direction');
+        $mode = $this->ReadPropertyInteger('DriveMode');
+        $pause = ['t' => 'wait', 'ms' => $this->ReadPropertyInteger('PauseMs')];
+        $imp = ['t' => 'imp'];
+        $unsafe = ($state === self::ST_UNKNOWN || $state === self::ST_FAULT);
+
+        if ($command === self::CMD_TOGGLE) {
+            switch ($state) {
+                case self::ST_CLOSED:
+                    $command = self::CMD_OPEN;
+                    break;
+                case self::ST_OPENING:
+                case self::ST_CLOSING:
+                    $command = ($mode === self::MODE_OPEN_CLOSE) ? self::CMD_IMPULSE : self::CMD_STOP;
+                    break;
+                default:
+                    $command = self::CMD_CLOSE;
+            }
+        }
+
+        switch ($command) {
+            case self::CMD_IMPULSE:
+                return [$imp];
+
+            case self::CMD_OPEN:
+                if ($unsafe) {
+                    return array_merge($this->referenceSteps(), [$pause, $imp]);
+                }
+                switch ($state) {
+                    case self::ST_CLOSED:
+                        return [$imp];
+                    case self::ST_OPENING:
+                    case self::ST_OPEN:
+                        $this->addLog($source, 'Öffnen: Tor ist bereits ' . self::STATE_NAMES[$state]);
+                        return null;
+                    case self::ST_CLOSING:
+                        return ($mode === self::MODE_OPEN_CLOSE) ? [$imp] : [$imp, $pause, $imp];
+                    case self::ST_STOPPED:
+                    case self::ST_VENT:
+                        if ($state === self::ST_STOPPED && $dir < 0) {
+                            return [$imp];
+                        }
+                        return ($mode === self::MODE_OPEN_CLOSE) ? [$imp] : [$imp, $pause, $imp, $pause, $imp];
+                }
+                return null;
+
+            case self::CMD_CLOSE:
+                if ($unsafe) {
+                    return $this->referenceSteps();
+                }
+                switch ($state) {
+                    case self::ST_CLOSED:
+                    case self::ST_CLOSING:
+                        $this->addLog($source, 'Schließen: Tor ist bereits ' . self::STATE_NAMES[$state]);
+                        return null;
+                    case self::ST_OPEN:
+                    case self::ST_VENT:
+                        return [$imp];
+                    case self::ST_OPENING:
+                        return ($mode === self::MODE_OPEN_CLOSE) ? [$imp] : [$imp, $pause, $imp];
+                    case self::ST_STOPPED:
+                        if ($dir > 0) {
+                            return [$imp];
+                        }
+                        return ($mode === self::MODE_OPEN_CLOSE) ? [$imp] : [$imp, $pause, $imp, $pause, $imp];
+                }
+                return null;
+
+            case self::CMD_STOP:
+                if ($this->sequenceActive()) {
+                    $this->cancelSequence();
+                    $this->addLog($source, 'Laufende Sequenz abgebrochen');
+                }
+                if ($mode === self::MODE_OPEN_CLOSE) {
+                    $this->addLog($source, 'Stopp ist mit der eingestellten Impulsfolge (Auf-Zu) nicht möglich');
+                    return null;
+                }
+                if ($state === self::ST_OPENING || $state === self::ST_CLOSING) {
+                    return [$imp];
+                }
+                $this->addLog($source, 'Stopp: Tor fährt nicht');
+                return null;
+
+            case self::CMD_VENT:
+                if ($mode === self::MODE_OPEN_CLOSE) {
+                    $this->addLog($source, 'Lüftung braucht die Impulsfolge Auf-Stopp-Zu-Stopp');
+                    return null;
+                }
+                if ($state === self::ST_VENT) {
+                    $this->addLog($source, 'Lüftung: Tor steht bereits in Lüftungsposition');
+                    return null;
+                }
+                $vent = [
+                    $imp,
+                    ['t' => 'wait', 'ms' => max(100, $this->ReadPropertyInteger('VentMs') + $this->ReadPropertyInteger('LatencyMs'))],
+                    ['t' => 'vent'],
+                ];
+                if ($state === self::ST_CLOSED) {
+                    return $vent;
+                }
+                // Erst schließen (Referenz), dann Lüftung
+                $close = $this->plan(self::CMD_CLOSE, $source) ?? [];
+                $timeout = $this->ReadPropertyInteger('RuntimeClose') + $this->ReadPropertyInteger('ToleranceMs') + $this->ReadPropertyInteger('PauseMs') * 2;
+                return array_merge($close, [['t' => 'closed', 'ms' => $timeout, 'soft' => false], $pause], $vent);
+        }
+        return null;
+    }
+
+    /**
+     * Referenzfahrt bei unbekanntem Zustand: Impuls, auf "zu" warten, ggf. wiederholen.
+     * Bei Auf-Stopp-Zu-Stopp ist das Tor nach spätestens 4 Impulsen geschlossen.
+     */
+    private function referenceSteps(): array
+    {
+        if ($this->sensorClosed()) {
+            return [];
+        }
+        $timeout = max($this->ReadPropertyInteger('RuntimeOpen'), $this->ReadPropertyInteger('RuntimeClose')) + $this->ReadPropertyInteger('ToleranceMs');
+        $steps = [];
+        for ($i = 1; $i <= 4; $i++) {
+            $steps[] = ['t' => 'imp', 'ref' => true];
+            $steps[] = ['t' => 'closed', 'ms' => $timeout, 'soft' => $i < 4, 'ref' => true];
+        }
+        return $steps;
+    }
+
+    // ------------------------------------------------------------------
+    // Sequenzausführung
+    // ------------------------------------------------------------------
+
+    private function processSequence(): void
+    {
+        if (!$this->lock()) {
+            $this->SetTimerInterval('SequenceTimer', 200);
+            return;
+        }
+        try {
+            $this->SetTimerInterval('SequenceTimer', 0);
+            $steps = json_decode($this->ReadAttributeString('Sequence'), true) ?: [];
+            while (count($steps) > 0) {
+                $step = $steps[0];
+                switch ($step['t']) {
+                    case 'imp':
+                    case 'vent':
+                        array_shift($steps);
+                        if (!$this->sendImpulse()) {
+                            $this->abortSequence('Aktor nicht erreichbar');
+                            return;
+                        }
+                        if ($step['t'] === 'vent') {
+                            $this->applyState(self::ST_VENT, 1);
+                            $this->addLog('Modul', 'Lüftungsposition erreicht');
+                        }
+                        break;
+
+                    case 'wait':
+                        array_shift($steps);
+                        $this->WriteAttributeString('Sequence', json_encode($steps));
+                        $this->SetTimerInterval('SequenceTimer', max(1, (int) $step['ms']));
+                        return;
+
+                    case 'closed':
+                        if ($this->sensorClosed()) {
+                            array_shift($steps);
+                            $this->WriteAttributeFloat('SeqDeadline', 0.0);
+                            if (!empty($step['ref'])) {
+                                $steps = array_values(array_filter($steps, function ($s) {
+                                    return empty($s['ref']);
+                                }));
+                            }
+                            break;
+                        }
+                        $deadline = $this->ReadAttributeFloat('SeqDeadline');
+                        if ($deadline <= 0) {
+                            $deadline = microtime(true) + $step['ms'] / 1000;
+                            $this->WriteAttributeFloat('SeqDeadline', $deadline);
+                        }
+                        if (microtime(true) < $deadline) {
+                            $this->WriteAttributeString('Sequence', json_encode($steps));
+                            $this->SetTimerInterval('SequenceTimer', 500);
+                            return;
+                        }
+                        $this->WriteAttributeFloat('SeqDeadline', 0.0);
+                        if (!empty($step['soft'])) {
+                            array_shift($steps);
+                            break;
+                        }
+                        $this->abortSequence('Tor wurde nicht geschlossen');
+                        $this->applyState(self::ST_FAULT, $this->ReadAttributeInteger('Direction'));
+                        $this->notify('Garage: Störung', 'Das Tor hat die Endlage "zu" nicht erreicht. Bitte vor Ort prüfen.', 'NotifyFault', 1);
+                        return;
+
+                    default:
+                        array_shift($steps);
+                }
+            }
+            $this->WriteAttributeString('Sequence', '[]');
+        } finally {
+            $this->unlock();
+        }
+    }
+
+    private function sequenceActive(): bool
+    {
+        return $this->ReadAttributeString('Sequence') !== '[]';
+    }
+
+    private function cancelSequence(): void
+    {
+        $this->SetTimerInterval('SequenceTimer', 0);
+        $this->WriteAttributeString('Sequence', '[]');
+        $this->WriteAttributeFloat('SeqDeadline', 0.0);
+    }
+
+    private function abortSequence(string $reason): void
+    {
+        $this->cancelSequence();
+        $this->addLog('Modul', 'Sequenz abgebrochen: ' . $reason);
+        if ($reason === 'Aktor nicht erreichbar') {
+            $this->notify('Garage: Störung', 'Der Schaltaktor ist nicht erreichbar, das Tor wurde nicht bewegt.', 'NotifyFault', 1);
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Impuls und Zustandsautomat
+    // ------------------------------------------------------------------
+
+    private function sendImpulse(): bool
+    {
+        $actorID = $this->ReadPropertyInteger('ActorID');
+        $ms = max(100, $this->ReadPropertyInteger('ImpulseMs'));
+
+        if ($this->ReadPropertyInteger('ImpulseMethod') === self::IMPULSE_ON_TIME) {
+            $ok = @HM_WriteValueFloat($actorID, 'ON_TIME', $ms / 1000);
+            $ok = $ok && @HM_WriteValueBoolean($actorID, 'STATE', true);
+        } else {
+            $ok = @HM_WriteValueBoolean($actorID, 'STATE', true);
+            if ($ok) {
+                $this->SetTimerInterval('ImpulseOffTimer', $ms);
+            }
+        }
+        if (!$ok) {
+            $this->LogMessage('Impuls an Aktor ' . $actorID . ' fehlgeschlagen', KL_ERROR);
+            return false;
+        }
+
+        $this->WriteAttributeFloat('LastImpulse', microtime(true));
+        [$newState, $newDir] = $this->predict($this->state(), $this->ReadAttributeInteger('Direction'));
+        $this->SendDebug('Impuls', self::STATE_NAMES[$this->state()] . ' -> ' . self::STATE_NAMES[$newState], 0);
+        $this->applyState($newState, $newDir);
+        return true;
+    }
+
+    /**
+     * Was macht der Antrieb beim nächsten Impuls? Liefert [Zustand, Richtung].
+     */
+    private function predict(int $state, int $dir): array
+    {
+        if ($state === self::ST_UNKNOWN || $state === self::ST_FAULT) {
+            return [self::ST_UNKNOWN, $dir];
+        }
+        if ($this->ReadPropertyInteger('DriveMode') === self::MODE_OPEN_CLOSE) {
+            switch ($state) {
+                case self::ST_CLOSED:
+                    return [self::ST_OPENING, 1];
+                case self::ST_OPENING:
+                case self::ST_OPEN:
+                case self::ST_VENT:
+                    return [self::ST_CLOSING, -1];
+                case self::ST_CLOSING:
+                    return [self::ST_OPENING, 1];
+                default:
+                    return $dir > 0 ? [self::ST_CLOSING, -1] : [self::ST_OPENING, 1];
+            }
+        }
+        switch ($state) {
+            case self::ST_CLOSED:
+                return [self::ST_OPENING, 1];
+            case self::ST_OPENING:
+                return [self::ST_STOPPED, 1];
+            case self::ST_OPEN:
+            case self::ST_VENT:
+                return [self::ST_CLOSING, -1];
+            case self::ST_CLOSING:
+                return [self::ST_STOPPED, -1];
+            case self::ST_STOPPED:
+            default:
+                return $dir > 0 ? [self::ST_CLOSING, -1] : [self::ST_OPENING, 1];
+        }
+    }
+
+    private function applyState(int $newState, int $newDir): void
+    {
+        $oldState = $this->state();
+        $position = $this->currentPosition();
+        $now = microtime(true);
+        $learning = $this->ReadAttributeString('LearnMode') !== '';
+
+        if ($newState === self::ST_CLOSED) {
+            $position = 0.0;
+        } elseif ($newState === self::ST_OPEN) {
+            $position = 100.0;
+        }
+
+        $this->WriteAttributeFloat('PositionStart', $position);
+        $this->WriteAttributeFloat('MotionStart', $now);
+        $this->WriteAttributeInteger('Direction', $newDir);
+        $this->SetValue('Status', $newState);
+        $this->SetValue('Position', (int) round($position));
+        $this->SetValue('StateSafe', !in_array($newState, [self::ST_UNKNOWN, self::ST_FAULT], true));
+
+        // Fahrtüberwachung
+        $this->SetTimerInterval('MotionTimer', 0);
+        $this->SetTimerInterval('PositionTimer', 0);
+        if ($newState === self::ST_OPENING) {
+            $ms = $learning ? 120000 : (int) max(1000, (100 - $position) / 100 * $this->ReadPropertyInteger('RuntimeOpen'));
+            $this->SetTimerInterval('MotionTimer', $ms);
+            $this->SetTimerInterval('PositionTimer', 1000);
+            if ($oldState === self::ST_CLOSED && $this->sensorClosed()) {
+                $this->SetTimerInterval('ConfirmTimer', $this->ReadPropertyInteger('ConfirmMs'));
+            }
+        } elseif ($newState === self::ST_CLOSING) {
+            $ms = $learning ? 120000 : (int) max(1000, $position / 100 * $this->ReadPropertyInteger('RuntimeClose') + $this->ReadPropertyInteger('ToleranceMs'));
+            $this->SetTimerInterval('MotionTimer', $ms);
+            $this->SetTimerInterval('PositionTimer', 1000);
+        }
+
+        // Offen-Überwachung
+        if ($newState === self::ST_CLOSED) {
+            $this->SetTimerInterval('OpenTooLongTimer', 0);
+            $this->SetTimerInterval('ConfirmTimer', 0);
+        } elseif ($oldState === self::ST_CLOSED && $this->ReadPropertyInteger('OpenTooLongMin') > 0) {
+            $this->SetTimerInterval('OpenTooLongTimer', $this->ReadPropertyInteger('OpenTooLongMin') * 60000);
+        }
+
+        if ($oldState !== $newState) {
+            $this->SendDebug('Status', self::STATE_NAMES[$oldState] . ' -> ' . self::STATE_NAMES[$newState], 0);
+            if (in_array($newState, [self::ST_CLOSED, self::ST_OPEN, self::ST_VENT], true)) {
+                $this->notify('Garage', 'Tor ist jetzt ' . self::STATE_NAMES[$newState] . '.', 'NotifyMovement');
+            }
+        }
+    }
+
+    private function state(): int
+    {
+        return (int) $this->GetValue('Status');
+    }
+
+    private function currentPosition(): float
+    {
+        $state = $this->state();
+        $start = $this->ReadAttributeFloat('PositionStart');
+        $elapsed = (microtime(true) - $this->ReadAttributeFloat('MotionStart')) * 1000;
+        switch ($state) {
+            case self::ST_CLOSED:
+                return 0.0;
+            case self::ST_OPEN:
+                return 100.0;
+            case self::ST_OPENING:
+                return min(100.0, $start + $elapsed / max(1, $this->ReadPropertyInteger('RuntimeOpen')) * 100);
+            case self::ST_CLOSING:
+                return max(0.0, $start - $elapsed / max(1, $this->ReadPropertyInteger('RuntimeClose')) * 100);
+            default:
+                return $start;
+        }
+    }
+
+    private function initState(): void
+    {
+        $this->cancelSequence();
+        $this->WriteAttributeString('LearnMode', '');
+        $this->SetTimerInterval('ConfirmTimer', 0);
+        $state = $this->state();
+
+        if ($this->sensorClosed()) {
+            $this->applyState(self::ST_CLOSED, -1);
+            return;
+        }
+        if (in_array($state, [self::ST_CLOSED, self::ST_OPENING, self::ST_CLOSING], true)) {
+            $this->applyState(self::ST_UNKNOWN, $this->ReadAttributeInteger('Direction'));
+            $this->addLog('Modul', 'Status nach Neustart unbekannt (Tor nicht zu)');
+            return;
+        }
+        // Stehender Zustand (Offen, Gestoppt, Lüftung, Unbekannt, Störung) bleibt erhalten
+        $this->SetTimerInterval('MotionTimer', 0);
+        $this->SetTimerInterval('PositionTimer', 0);
+        $this->SetValue('Position', (int) round($this->currentPosition()));
+    }
+
+    // ------------------------------------------------------------------
+    // Ereignisse
+    // ------------------------------------------------------------------
+
+    private function onSensor(bool $closed): void
+    {
+        $state = $this->state();
+        $this->SetTimerInterval('ConfirmTimer', 0);
+
+        if ($closed) {
+            if ($this->ReadAttributeString('LearnMode') === 'close') {
+                $this->finishLearnClose();
+            }
+            $wasFault = in_array($state, [self::ST_FAULT, self::ST_UNKNOWN], true);
+            $this->applyState(self::ST_CLOSED, -1);
+            $this->addLog('Sensor', 'Tor geschlossen' . ($wasFault ? ', Status wieder verlässlich' : ''));
+            if ($this->sequenceActive()) {
+                $this->processSequence();
+            }
+            return;
+        }
+
+        // Sensor meldet "nicht zu": Tor beginnt zu öffnen
+        $external = (microtime(true) - $this->ReadAttributeFloat('LastImpulse')) * 1000 > $this->ReadPropertyInteger('ConfirmMs');
+        if ($state !== self::ST_OPENING && $state !== self::ST_VENT) {
+            $this->applyState(self::ST_OPENING, 1);
+        }
+        if ($external) {
+            $this->addLog('Sensor', 'Tor öffnet ohne Modulbefehl (Handsender/Wandtaster)');
+            $this->notify('Garage', 'Tor wurde ohne Modulbefehl geöffnet (Handsender oder Wandtaster).', 'NotifyExternal');
+        } else {
+            $this->addLog('Sensor', 'Tor hat sich geöffnet');
+        }
+        if ($this->inTimeWindow($this->ReadPropertyString('NightFrom'), $this->ReadPropertyString('NightTo'), false)) {
+            $this->notify('Garage nachts geöffnet', 'Das Garagentor wurde um ' . date('H:i') . ' Uhr geöffnet.', 'NotifyNight', 1);
+        }
+    }
+
+    private function onButton(int $variableID, $value): void
+    {
+        if (is_bool($value) && !$value) {
+            return;
+        }
+        $actions = [];
+        foreach ($this->getButtons() as $button) {
+            if ($button['VariableID'] === $variableID) {
+                $actions[] = $button['Action'];
+            }
+        }
+        if (count($actions) === 0) {
+            return;
+        }
+
+        // Wiederholte Meldungen bei gehaltenem Taster (PRESS_LONG) zusammenfassen
+        $times = json_decode($this->ReadAttributeString('ButtonTimes'), true) ?: [];
+        $now = microtime(true);
+        $last = $times[(string) $variableID] ?? 0;
+        $times[(string) $variableID] = $now;
+        $this->WriteAttributeString('ButtonTimes', json_encode($times));
+        if ($now - $last < self::BUTTON_DEBOUNCE) {
+            return;
+        }
+
+        $source = 'Taster ' . IPS_GetName(IPS_GetParent($variableID)) . '/' . IPS_GetName($variableID);
+
+        // Tastendruck während einer laufenden Sequenz bricht ab und stoppt
+        if ($this->sequenceActive()) {
+            $this->cancelSequence();
+            $this->addLog($source, 'Sequenz durch Tastendruck abgebrochen');
+            if (in_array($this->state(), [self::ST_OPENING, self::ST_CLOSING], true)) {
+                $this->runCommand(self::CMD_STOP, $source);
+            }
+            return;
+        }
+        foreach ($actions as $action) {
+            $this->runCommand((int) $action, $source);
+        }
+    }
+
+    private function onMotionTimer(): void
+    {
+        $this->SetTimerInterval('MotionTimer', 0);
+        $state = $this->state();
+        if ($state === self::ST_OPENING) {
+            if ($this->ReadAttributeString('LearnMode') === 'open') {
+                $this->WriteAttributeString('LearnMode', '');
+                $this->addLog('Einlernen', 'Messung Laufzeit Auf nach 120 s abgebrochen');
+            }
+            $this->applyState(self::ST_OPEN, 1);
+            $this->addLog('Modul', 'Tor offen (Laufzeit abgelaufen)');
+        } elseif ($state === self::ST_CLOSING) {
+            if ($this->sensorClosed()) {
+                $this->applyState(self::ST_CLOSED, -1);
+                return;
+            }
+            $this->WriteAttributeString('LearnMode', '');
+            $this->cancelSequence();
+            $this->applyState(self::ST_FAULT, -1);
+            $this->addLog('Modul', 'Störung: Tor nach Laufzeit nicht geschlossen');
+            $this->notify('Garage: Störung', 'Das Tor ist nach dem Schließen nicht zu (Hindernis oder Lichtschranke?). Bitte vor Ort prüfen.', 'NotifyFault', 1);
+        }
+    }
+
+    private function onConfirmTimer(): void
+    {
+        $this->SetTimerInterval('ConfirmTimer', 0);
+        if ($this->state() === self::ST_OPENING && $this->sensorClosed()) {
+            $this->cancelSequence();
+            $this->WriteAttributeString('LearnMode', '');
+            $this->applyState(self::ST_CLOSED, -1);
+            $this->addLog('Modul', 'Störung: Tor hat auf den Impuls nicht reagiert');
+            $this->notify('Garage: Störung', 'Das Tor hat auf den Impuls nicht reagiert und ist weiterhin zu.', 'NotifyFault', 1);
+        }
+    }
+
+    private function onOpenTooLongTimer(): void
+    {
+        $this->SetTimerInterval('OpenTooLongTimer', 0);
+        if ($this->state() !== self::ST_CLOSED) {
+            $minutes = $this->ReadPropertyInteger('OpenTooLongMin');
+            $this->addLog('Modul', 'Tor seit ' . $minutes . ' Minuten nicht geschlossen');
+            $this->notify('Garage noch offen', 'Das Garagentor ist seit ' . $minutes . ' Minuten nicht geschlossen (' . self::STATE_NAMES[$this->state()] . ').', 'NotifyOpenTooLong');
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Einlernen der Laufzeiten
+    // ------------------------------------------------------------------
+
+    private function learnCloseStart(): void
+    {
+        if ($this->state() !== self::ST_OPEN) {
+            echo 'Bitte das Tor zuerst ganz öffnen (Status "Offen"), dann erneut starten.';
+            return;
+        }
+        $this->cancelSequence();
+        $this->WriteAttributeString('LearnMode', 'close');
+        if (!$this->sendImpulse()) {
+            $this->WriteAttributeString('LearnMode', '');
+            echo 'Impuls fehlgeschlagen.';
+            return;
+        }
+        $this->WriteAttributeFloat('LearnStart', microtime(true));
+        $this->addLog('Einlernen', 'Messung Laufzeit Zu gestartet');
+        echo 'Das Tor schließt. Die Laufzeit wird gespeichert, sobald der Sensor "zu" meldet.';
+    }
+
+    private function finishLearnClose(): void
+    {
+        $this->WriteAttributeString('LearnMode', '');
+        $ms = (int) (round((microtime(true) - $this->ReadAttributeFloat('LearnStart')) * 10) * 100);
+        $this->addLog('Einlernen', 'Laufzeit Zu gemessen: ' . number_format($ms / 1000, 1, ',', '') . ' s');
+        IPS_SetProperty($this->InstanceID, 'RuntimeClose', $ms);
+        IPS_ApplyChanges($this->InstanceID);
+    }
+
+    private function learnOpenStart(): void
+    {
+        if ($this->state() !== self::ST_CLOSED) {
+            echo 'Bitte das Tor zuerst schließen (Status "Geschlossen"), dann erneut starten.';
+            return;
+        }
+        $this->cancelSequence();
+        $this->WriteAttributeString('LearnMode', 'open');
+        if (!$this->sendImpulse()) {
+            $this->WriteAttributeString('LearnMode', '');
+            echo 'Impuls fehlgeschlagen.';
+            return;
+        }
+        $this->WriteAttributeFloat('LearnStart', microtime(true));
+        $this->addLog('Einlernen', 'Messung Laufzeit Auf gestartet');
+        echo 'Das Tor öffnet. Klicke "Endlage offen erreicht", sobald das Tor ganz offen steht.';
+    }
+
+    private function learnOpenStop(): void
+    {
+        if ($this->ReadAttributeString('LearnMode') !== 'open') {
+            echo 'Es läuft keine Messung. Bitte zuerst "Laufzeit Auf messen" starten.';
+            return;
+        }
+        $this->WriteAttributeString('LearnMode', '');
+        $ms = (int) (round((microtime(true) - $this->ReadAttributeFloat('LearnStart')) * 10) * 100);
+        $this->applyState(self::ST_OPEN, 1);
+        $this->addLog('Einlernen', 'Laufzeit Auf gemessen: ' . number_format($ms / 1000, 1, ',', '') . ' s');
+        IPS_SetProperty($this->InstanceID, 'RuntimeOpen', $ms);
+        IPS_ApplyChanges($this->InstanceID);
+        echo 'Laufzeit Auf gespeichert: ' . number_format($ms / 1000, 1, ',', '') . ' s';
+    }
+
+    // ------------------------------------------------------------------
+    // Benachrichtigungen und Protokoll
+    // ------------------------------------------------------------------
+
+    /**
+     * @param string $flag     Name der Eigenschaft, die das Ereignis freischaltet
+     * @param int    $priority 0 = normal, 1 = hoch (Pushover)
+     */
+    private function notify(string $title, string $text, string $flag, int $priority = 0): void
+    {
+        if (!$this->ReadPropertyBoolean($flag)) {
+            return;
+        }
+
+        if ($this->ReadPropertyBoolean('PushEnabled')) {
+            $visuID = $this->ReadPropertyInteger('PushVisuID');
+            try {
+                if ($visuID > 0 && IPS_InstanceExists($visuID)) {
+                    $moduleName = IPS_GetInstance($visuID)['ModuleInfo']['ModuleName'];
+                    if (stripos($moduleName, 'WebFront') !== false) {
+                        @WFC_PushNotification($visuID, mb_substr($title, 0, 32), mb_substr($text, 0, 256), '', 0);
+                    } else {
+                        @VISU_PostNotification($visuID, mb_substr($title, 0, 32), mb_substr($text, 0, 256), $priority > 0 ? 'Warning' : 'Information', 0);
+                    }
+                }
+            } catch (\Throwable $e) {
+                $this->SendDebug('Push', $e->getMessage(), 0);
+            }
+        }
+
+        if ($this->ReadPropertyBoolean('TelegramEnabled')) {
+            $token = trim($this->ReadPropertyString('TelegramToken'));
+            $chat = trim($this->ReadPropertyString('TelegramChatID'));
+            if ($token !== '' && $chat !== '') {
+                $this->httpPost('https://api.telegram.org/bot' . $token . '/sendMessage', [
+                    'chat_id' => $chat,
+                    'text'    => $title . "\n" . $text,
+                ], 'Telegram');
+            }
+        }
+
+        if ($this->ReadPropertyBoolean('PushoverEnabled')) {
+            $token = trim($this->ReadPropertyString('PushoverToken'));
+            $user = trim($this->ReadPropertyString('PushoverUser'));
+            if ($token !== '' && $user !== '') {
+                $this->httpPost('https://api.pushover.net/1/messages.json', [
+                    'token'    => $token,
+                    'user'     => $user,
+                    'title'    => $title,
+                    'message'  => $text,
+                    'priority' => $priority,
+                ], 'Pushover');
+            }
+        }
+    }
+
+    private function httpPost(string $url, array $fields, string $channel): void
+    {
+        $context = stream_context_create([
+            'http' => [
+                'method'        => 'POST',
+                'header'        => "Content-Type: application/x-www-form-urlencoded\r\n",
+                'content'       => http_build_query($fields),
+                'timeout'       => 5,
+                'ignore_errors' => true,
+            ],
+        ]);
+        $result = @file_get_contents($url, false, $context);
+        if ($result === false) {
+            $this->SendDebug($channel, 'Senden fehlgeschlagen', 0);
+            $this->LogMessage($channel . ': Benachrichtigung konnte nicht gesendet werden', KL_WARNING);
+            return;
+        }
+        $this->SendDebug($channel, $result, 0);
+    }
+
+    private function rejectCall(string $label, string $reason, bool $notify = true): void
+    {
+        $this->setLastCaller($label, 'abgelehnt (' . $reason . ')');
+        $this->addLog('Anruf', $label . ' abgelehnt: ' . $reason);
+        if ($notify) {
+            $this->notify('Garage: Anruf abgelehnt', 'Anruf von ' . $label . ' abgelehnt: ' . $reason . '.', 'NotifyCallRejected');
+        }
+    }
+
+    private function setLastCaller(string $label, string $result): void
+    {
+        $this->SetValue('LastCaller', date('d.m. H:i') . ' ' . $label . ': ' . $result);
+    }
+
+    private function addLog(string $source, string $message): void
+    {
+        $this->SendDebug($source, $message, 0);
+        $log = json_decode($this->ReadAttributeString('Log'), true) ?: [];
+        array_unshift($log, ['t' => time(), 's' => $source, 'm' => $message]);
+        $this->WriteAttributeString('Log', json_encode(array_slice($log, 0, self::LOG_SIZE)));
+        $this->renderLog();
+    }
+
+    private function renderLog(): void
+    {
+        $log = json_decode($this->ReadAttributeString('Log'), true) ?: [];
+        $html = '<table style="width:100%;border-collapse:collapse;font-size:0.9em">';
+        $html .= '<tr><th style="text-align:left">Zeit</th><th style="text-align:left">Quelle</th><th style="text-align:left">Ereignis</th></tr>';
+        foreach ($log as $row) {
+            $html .= '<tr><td style="white-space:nowrap;padding-right:8px">' . date('d.m. H:i:s', $row['t']) . '</td>'
+                . '<td style="padding-right:8px">' . htmlspecialchars($row['s']) . '</td>'
+                . '<td>' . htmlspecialchars($row['m']) . '</td></tr>';
+        }
+        $html .= '</table>';
+        $this->SetValue('EventLog', $html);
+    }
+
+    // ------------------------------------------------------------------
+    // Hilfsfunktionen
+    // ------------------------------------------------------------------
+
+    private function sensorClosed(): bool
+    {
+        $sensorID = $this->ReadPropertyInteger('SensorID');
+        if ($sensorID <= 0 || !IPS_VariableExists($sensorID)) {
+            return false;
+        }
+        return $this->sensorValueIsClosed(GetValue($sensorID));
+    }
+
+    /** Kontakt geschlossen = false/0 (HomeMatic Fensterkontakt STATE), mit Invertierung umkehrbar. */
+    private function sensorValueIsClosed($value): bool
+    {
+        $closed = ((int) $value) === 0;
+        return $this->ReadPropertyBoolean('SensorInvert') ? !$closed : $closed;
+    }
+
+    private function getButtons(): array
+    {
+        $result = [];
+        foreach (json_decode($this->ReadPropertyString('Buttons'), true) ?: [] as $row) {
+            $id = (int) ($row['VariableID'] ?? 0);
+            if ($id > 0 && IPS_VariableExists($id) && (int) ($row['Action'] ?? 0) > 0) {
+                $result[] = ['VariableID' => $id, 'Action' => (int) $row['Action']];
+            }
+        }
+        return $result;
+    }
+
+    /** Rufnummer auf nationales Format bringen: +49 171 / 0049171 / 0171 -> 0171... */
+    private function normalizeNumber(string $number): string
+    {
+        $number = preg_replace('/[^0-9+]/', '', $number);
+        $cc = preg_replace('/[^0-9]/', '', $this->ReadPropertyString('CountryCode'));
+        if ($cc !== '') {
+            if (strpos($number, '+' . $cc) === 0) {
+                $number = '0' . substr($number, strlen($cc) + 1);
+            } elseif (strpos($number, '00' . $cc) === 0) {
+                $number = '0' . substr($number, strlen($cc) + 2);
+            }
+        }
+        return str_replace('+', '00', $number);
+    }
+
+    /** Vergleich für die angerufene Nummer (FRITZ!Box meldet die MSN oft ohne Vorwahl). */
+    private function numberEndsWith(string $a, string $b): bool
+    {
+        $a = ltrim($a, '0');
+        $b = ltrim($b, '0');
+        if ($a === '' || $b === '') {
+            return false;
+        }
+        if ($a === $b) {
+            return true;
+        }
+        if (min(strlen($a), strlen($b)) < 4) {
+            return false;
+        }
+        return substr($a, -strlen($b)) === $b || substr($b, -strlen($a)) === $a;
+    }
+
+    /** Zeitfenster "HH:MM"–"HH:MM", auch über Mitternacht. Leer = immer ($emptyMeans). */
+    private function inTimeWindow(string $from, string $to, bool $emptyMeans = true): bool
+    {
+        $f = $this->parseTime($from);
+        $t = $this->parseTime($to);
+        if ($f === null || $t === null || $f === $t) {
+            return $emptyMeans;
+        }
+        $now = (int) date('G') * 60 + (int) date('i');
+        return $f < $t ? ($now >= $f && $now < $t) : ($now >= $f || $now < $t);
+    }
+
+    private function parseTime(string $value): ?int
+    {
+        if (!preg_match('/^\s*(\d{1,2}):(\d{2})\s*$/', $value, $m)) {
+            return null;
+        }
+        return ((int) $m[1]) * 60 + (int) $m[2];
+    }
+
+    private function countImpulses(array $steps): int
+    {
+        return count(array_filter($steps, function ($s) {
+            return in_array($s['t'], ['imp', 'vent'], true);
+        }));
+    }
+
+    private function commandName(int $command): string
+    {
+        $names = [
+            self::CMD_OPEN    => 'Öffnen',
+            self::CMD_CLOSE   => 'Schließen',
+            self::CMD_STOP    => 'Stopp',
+            self::CMD_VENT    => 'Lüftung',
+            self::CMD_TOGGLE  => 'Umschalten',
+            self::CMD_IMPULSE => 'Impuls',
+        ];
+        return $names[$command] ?? ('Befehl ' . $command);
+    }
+
+    private function lock(): bool
+    {
+        return IPS_SemaphoreEnter('GAR_' . $this->InstanceID, 3000);
+    }
+
+    private function unlock(): void
+    {
+        IPS_SemaphoreLeave('GAR_' . $this->InstanceID);
+    }
+
+    private function registerProfiles(): void
+    {
+        if (!IPS_VariableProfileExists('GAR.Status')) {
+            IPS_CreateVariableProfile('GAR.Status', VARIABLETYPE_INTEGER);
+            IPS_SetVariableProfileIcon('GAR.Status', 'Garage');
+            $assoc = [
+                [self::ST_CLOSED, 'Geschlossen', 0x00AA00],
+                [self::ST_OPENING, 'Öffnet', 0xFFAA00],
+                [self::ST_OPEN, 'Offen', 0xFF0000],
+                [self::ST_CLOSING, 'Schließt', 0xFFAA00],
+                [self::ST_STOPPED, 'Gestoppt', 0xFF6600],
+                [self::ST_VENT, 'Lüftung', 0x3399FF],
+                [self::ST_UNKNOWN, 'Unbekannt', 0x888888],
+                [self::ST_FAULT, 'Störung', 0xCC0000],
+            ];
+            foreach ($assoc as [$value, $name, $color]) {
+                IPS_SetVariableProfileAssociation('GAR.Status', $value, $name, '', $color);
+            }
+        }
+        if (!IPS_VariableProfileExists('GAR.Control')) {
+            IPS_CreateVariableProfile('GAR.Control', VARIABLETYPE_INTEGER);
+            IPS_SetVariableProfileIcon('GAR.Control', 'Garage');
+            IPS_SetVariableProfileAssociation('GAR.Control', self::CMD_OPEN, 'Öffnen', '', -1);
+            IPS_SetVariableProfileAssociation('GAR.Control', self::CMD_CLOSE, 'Schließen', '', -1);
+            IPS_SetVariableProfileAssociation('GAR.Control', self::CMD_STOP, 'Stopp', '', -1);
+            IPS_SetVariableProfileAssociation('GAR.Control', self::CMD_VENT, 'Lüftung', '', -1);
+        }
+        if (!IPS_VariableProfileExists('GAR.Percent')) {
+            IPS_CreateVariableProfile('GAR.Percent', VARIABLETYPE_INTEGER);
+            IPS_SetVariableProfileValues('GAR.Percent', 0, 100, 1);
+            IPS_SetVariableProfileText('GAR.Percent', '', ' %');
+            IPS_SetVariableProfileIcon('GAR.Percent', 'Intensity');
+        }
+    }
+}
