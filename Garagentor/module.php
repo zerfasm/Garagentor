@@ -1092,6 +1092,21 @@ class Garagentor extends IPSModule
     // Einlernen der Laufzeiten
     // ------------------------------------------------------------------
 
+    /**
+     * Speichert eine gemessene Laufzeit dauerhaft und schreibt sie auch in ein geöffnetes
+     * Konfigurationsformular. Sonst würde ein späteres "Übernehmen" im noch offenen Formular
+     * den alten Wert zurückschreiben und die neue Messung überschreiben.
+     */
+    private function saveLearnedRuntime(string $property, int $ms): void
+    {
+        $this->UpdateFormField($property, 'value', $ms);
+        if ($this->ReadPropertyInteger($property) === $ms) {
+            return;
+        }
+        IPS_SetProperty($this->InstanceID, $property, $ms);
+        IPS_ApplyChanges($this->InstanceID);
+    }
+
     private function learnCloseStart(): void
     {
         if ($this->state() !== self::ST_OPEN) {
@@ -1115,8 +1130,7 @@ class Garagentor extends IPSModule
         $this->WriteAttributeString('LearnMode', '');
         $ms = (int) (round((microtime(true) - $this->ReadAttributeFloat('LearnStart')) * 10) * 100);
         $this->addLog('Einlernen', 'Laufzeit Zu gemessen: ' . number_format($ms / 1000, 1, ',', '') . ' s');
-        IPS_SetProperty($this->InstanceID, 'RuntimeClose', $ms);
-        IPS_ApplyChanges($this->InstanceID);
+        $this->saveLearnedRuntime('RuntimeClose', $ms);
     }
 
     private function learnOpenStart(): void
@@ -1147,8 +1161,7 @@ class Garagentor extends IPSModule
         $ms = (int) (round((microtime(true) - $this->ReadAttributeFloat('LearnStart')) * 10) * 100);
         $this->applyState(self::ST_OPEN, 1);
         $this->addLog('Einlernen', 'Laufzeit Auf gemessen: ' . number_format($ms / 1000, 1, ',', '') . ' s');
-        IPS_SetProperty($this->InstanceID, 'RuntimeOpen', $ms);
-        IPS_ApplyChanges($this->InstanceID);
+        $this->saveLearnedRuntime('RuntimeOpen', $ms);
         echo 'Laufzeit Auf gespeichert: ' . number_format($ms / 1000, 1, ',', '') . ' s';
     }
 
