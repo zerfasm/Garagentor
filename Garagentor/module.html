@@ -1,0 +1,88 @@
+<style>
+    :root {
+        --gar-accent: var(--accent-color, #3399ff);
+        --gar-text: var(--content-color, #ffffff);
+    }
+    .gar { display: flex; flex-direction: column; height: 100%; gap: 8px; color: var(--gar-text); font-family: inherit; box-sizing: border-box; }
+    .gar-top { display: flex; gap: 12px; align-items: center; flex: 1; min-height: 0; }
+    .gar-door { height: 100%; max-height: 120px; min-height: 60px; aspect-ratio: 1.2; }
+    .gar-info { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+    .gar-status { font-size: 1.4em; font-weight: 600; }
+    .gar-sub { opacity: 0.7; font-size: 0.85em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .gar-buttons { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+    .gar-btn { border: 1px solid rgba(128, 128, 128, 0.5); background: transparent; color: var(--gar-text); border-radius: 8px; padding: 8px 4px; font: inherit; font-size: 0.9em; cursor: pointer; }
+    .gar-btn:active { background: rgba(128, 128, 128, 0.25); }
+    .gar-row { display: flex; justify-content: space-between; align-items: center; font-size: 0.85em; gap: 8px; }
+    .gar-call { border-radius: 12px; padding: 4px 10px; }
+    .gar-call.on { border-color: var(--gar-accent); color: var(--gar-accent); }
+    .gar-warn { color: #e04040; }
+</style>
+<div class="gar">
+    <div class="gar-top">
+        <svg class="gar-door" viewBox="0 0 120 100" aria-hidden="true">
+            <path d="M6 30 L60 6 L114 30 L114 96 L6 96 Z" fill="none" stroke="currentColor" stroke-width="3" opacity="0.6"/>
+            <clipPath id="gar-clip"><rect x="16" y="34" width="88" height="62"/></clipPath>
+            <rect x="16" y="34" width="88" height="62" fill="none" stroke="currentColor" stroke-width="2" opacity="0.4"/>
+            <g clip-path="url(#gar-clip)"><g id="gar-panel">
+                <rect id="gar-panel-rect" x="16" y="34" width="88" height="62" fill="currentColor" opacity="0.35"/>
+                <line x1="16" y1="49.5" x2="104" y2="49.5" stroke="currentColor" opacity="0.5"/>
+                <line x1="16" y1="65" x2="104" y2="65" stroke="currentColor" opacity="0.5"/>
+                <line x1="16" y1="80.5" x2="104" y2="80.5" stroke="currentColor" opacity="0.5"/>
+            </g></g>
+        </svg>
+        <div class="gar-info">
+            <div class="gar-status" id="gar-status">–</div>
+            <div class="gar-sub" id="gar-position"></div>
+            <div class="gar-sub" id="gar-caller"></div>
+        </div>
+    </div>
+    <div class="gar-buttons">
+        <button class="gar-btn" onclick="requestAction('Control', 1)">Öffnen</button>
+        <button class="gar-btn" onclick="requestAction('Control', 2)">Schließen</button>
+        <button class="gar-btn" onclick="requestAction('Control', 3)">Stopp</button>
+        <button class="gar-btn" onclick="requestAction('Control', 4)">Lüftung</button>
+    </div>
+    <div class="gar-row">
+        <span id="gar-nearby" class="gar-sub"></span>
+        <button class="gar-btn gar-call" id="gar-call" onclick="garToggleCall()">Anruf: –</button>
+    </div>
+</div>
+<script>
+    var garCallActive = false;
+    var garColors = ['#2ea043', '#e3a008', '#e04040', '#e3a008', '#f07020', '#3399ff', '#888888', '#e04040'];
+
+    function garToggleCall() {
+        requestAction('CallControl', !garCallActive);
+    }
+
+    function handleMessage(data) {
+        var d = (typeof data === 'string') ? JSON.parse(data) : data;
+        if (d.statusText !== undefined) {
+            var el = document.getElementById('gar-status');
+            el.textContent = d.statusText;
+            el.style.color = garColors[d.status] || '';
+        }
+        if (d.position !== undefined) {
+            // Torblatt: 100 % offen = Blatt ganz oben
+            document.getElementById('gar-panel').setAttribute('transform', 'translate(0,' + (-62 * d.position / 100) + ')');
+            var text = 'Position ca. ' + d.position + ' %';
+            if (d.safe === false) {
+                text += ' · Status unsicher';
+            }
+            document.getElementById('gar-position').textContent = text;
+            document.getElementById('gar-position').className = 'gar-sub' + (d.safe === false ? ' gar-warn' : '');
+        }
+        if (d.lastCaller !== undefined) {
+            document.getElementById('gar-caller').textContent = d.lastCaller ? ('Anruf: ' + d.lastCaller) : '';
+        }
+        if (d.call !== undefined) {
+            garCallActive = !!d.call;
+            var b = document.getElementById('gar-call');
+            b.textContent = 'Anrufsteuerung: ' + (garCallActive ? 'an' : 'aus');
+            b.className = 'gar-btn gar-call' + (garCallActive ? ' on' : '');
+        }
+        if (d.nearby !== undefined) {
+            document.getElementById('gar-nearby').textContent = (d.nearby === null) ? '' : ('Geofence: ' + (d.nearby ? 'in der Nähe' : 'weg'));
+        }
+    }
+</script>

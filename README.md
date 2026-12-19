@@ -2,7 +2,9 @@
 
 Steuert ein Garagentor über einen HomeMatic-Schaltaktor (Impuls auf den Schalteingang des Antriebs), führt den Torzustand nach, öffnet bei Anrufen freigegebener Rufnummern über den FRITZ!Box-Anrufmonitor und fährt eine Lüftungsposition über die Laufzeit an.
 
-Getestet für: IP-Symcon 9, RaspberryMatic, HM-LC-Sw1-Pl-CT-R1, HomeMatic-Fensterkontakt, HM-PB-6-WM55. Mindestens IP-Symcon 7.0.
+Autor: Zerfasm · Version 1.1
+
+Ausgelegt für: IP-Symcon 9, RaspberryMatic, HM-LC-Sw1-Pl-CT-R1, HomeMatic-Fensterkontakt, HM-PB-6-WM55. Mindestens IP-Symcon 7.1 (wegen der eigenen Kachel).
 
 ## Installation
 
@@ -22,7 +24,38 @@ Danach: *Objekt hinzufügen > Instanz > Garagentor*. Symcon legt dabei automatis
    - Tor ganz öffnen, dann *Laufzeit Zu einlernen*. Das Modul schließt das Tor und misst die Zeit, bis der Sensor „zu“ meldet.
    - Tor schließen, dann *Laufzeit Auf messen*. Sobald das Tor ganz offen steht, *Endlage offen erreicht* klicken.
 6. **Lüftung:** *Fahrzeit bis Lüftungsposition* einstellen (z. B. 3000 ms) und mit dem Button *Lüftung* testen. Die Zeit muss so lang sein, dass der Fensterkontakt sicher „nicht zu“ meldet.
-7. **Benachrichtigung:** Die gewünschten Kanäle einschalten (Symcon-App über die Kachel-Visualisierung, Telegram, Pushover) und unter *Ereignisse* festlegen, wofür eine Nachricht kommen soll.
+7. **Aktor-Prüfung (optional):** Unter *Geräte* die Variable `UNREACH` des Aktors wählen (Wartungskanal 0 des Geräts). Ist eine Duty-Cycle-Variable vorhanden, zum Beispiel eine Systemvariable der RaspberryMatic, kann auch sie gewählt werden. Ist der Aktor nicht erreichbar oder der Duty Cycle zu hoch, sendet das Modul keinen Impuls und meldet das sofort.
+8. **Benachrichtigung:** Die gewünschten Kanäle einschalten (Symcon-App über die Kachel-Visualisierung, Telegram, Pushover) und unter *Ereignisse* festlegen, wofür eine Nachricht kommen soll.
+
+## Kachel
+
+Das Modul bringt eine eigene Kachel für die Kachel-Visualisierung mit. Sie zeigt das Tor mit der geschätzten Position, den Status, den letzten Anruf und den Geofence-Status. Sie hat Buttons für Öffnen, Schließen, Stopp und Lüftung und einen Schalter für die Anrufsteuerung. Dafür in der Kachel-Visualisierung einfach die Garagentor-Instanz hinzufügen.
+
+## Geofence als zusätzliche Bedingung (optional)
+
+Pro freigegebener Rufnummer kann in der Spalte *Bedingung* eine beliebige Variable gewählt werden. Der Anruf öffnet dann nur, wenn diese Variable `true` ist. Lässt du die Spalte leer, öffnet der Anruf wie bisher. Taster, Kachel und Skripte funktionieren immer, auch ohne Geofence.
+
+Das Modul hat dafür einen eigenen, abgesicherten Webhook, damit deine Alarmanlage unberührt bleibt:
+
+1. Im Formular unter *Geofence-Webhook* aktivieren. Dann einen Benutzernamen und ein langes Passwort (20+ Zeichen) setzen, optional zusätzlich einen geheimen Token.
+2. In EgiGeoZone eine neue Zone anlegen, zum Beispiel „Garage Nähe“ mit 300 bis 500 m Radius.
+3. Als URL für Betreten und Verlassen die Connect-Adresse eintragen: `https://<deine-connect-adresse>/hook/garagentor_<InstanzID>` (mit Token: `...?token=<token>`). Die genaue Adresse steht im Formular. Benutzer und Passwort als Basic-Auth hinterlegen. Der Parameter `entry` (1 = betreten, 0 = verlassen) wird ausgewertet.
+4. In der Rufnummernliste bei deiner Nummer als Bedingung die Variable *Geofence: in der Nähe* wählen.
+
+So ist der Webhook abgesichert:
+- Basic-Auth ist Pflicht. Ohne Passwort mit mindestens 12 Zeichen nimmt der Webhook nichts an. Der Vergleich ist zeitkonstant (`hash_equals`).
+- Ein zusätzlicher geheimer Token in der URL ist möglich.
+- Nach 5 Fehlversuchen in 15 Minuten wird der Webhook für 15 Minuten gesperrt, mit Meldung an dich.
+- Wenn ein Zonenname eingetragen ist, werden nur Meldungen für diese Zone angenommen.
+- Meldungen mit einem Zeitstempel älter als 10 Minuten werden verworfen. Das schützt gegen wiederholte, mitgeschnittene Anfragen.
+- „In der Nähe“ kann sich nach einer einstellbaren Zeit automatisch zurücksetzen, falls ein „Verlassen“ verloren geht.
+- Den Webhook nur über HTTPS (Symcon Connect) aufrufen, nie unverschlüsselt aus dem Internet.
+
+## Überwachung der FRITZ!Box-Verbindung
+
+Fällt die Verbindung zum Anrufmonitor weg, etwa nach einem Neustart der FRITZ!Box, kommt eine Meldung, und das Modul versucht jede Minute neu zu verbinden. Steht die Verbindung wieder, kommt ebenfalls eine Meldung.
+
+Benachrichtigungen (Symcon-App, Telegram, Pushover) werden im Hintergrund verschickt und verzögern nie einen Impuls.
 
 ## Wie das Modul den Torzustand kennt
 
@@ -46,11 +79,11 @@ Wird das Tor per Handsender oder Wandtaster bewegt, erkennt das Modul das am Sen
 - Ein Anruf **öffnet nur**, er schließt nie. Wenn der Status unbekannt ist oder eine Störung vorliegt, öffnet ein Anruf nicht.
 - Zwischen zwei Öffnungen per Anruf liegen mindestens 60 s. Nach 5 Öffnungen pro Stunde wird die Anrufsteuerung gesperrt und du bekommst eine Meldung. Beide Werte sind einstellbar.
 - Die Variable *Anrufsteuerung aktiv* sperrt alle Anrufe, z. B. im Urlaub.
-- Hinweis: Rufnummern lassen sich fälschen. Halte die Garagen-Rufnummer geheim und lass dir jede Öffnung melden.
+- Hinweis: Rufnummern lassen sich fälschen. Halte die Garagen-Rufnummer geheim, lass dir jede Öffnung melden und nutze bei Bedarf den Geofence als zweiten Faktor.
 
 ## Variablen
 
-Status, Steuerung (Öffnen/Schließen/Stopp/Lüftung), Position (geschätzt, %), Status verlässlich, Anrufsteuerung aktiv, Letzter Anrufer, Ereignisprotokoll (letzte 50 Einträge).
+Status, Steuerung (Öffnen/Schließen/Stopp/Lüftung), Position (geschätzt, %), Status verlässlich, Anrufsteuerung aktiv, Geofence: in der Nähe, Letzter Anrufer, Ereignisprotokoll (letzte 50 Einträge).
 
 ## PHP-Befehle
 

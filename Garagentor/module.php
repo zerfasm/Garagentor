@@ -68,6 +68,9 @@ class Garagentor extends IPSModule
         $this->RegisterPropertyInteger('ImpulseMs', 500);
         $this->RegisterPropertyInteger('SensorID', 0);
         $this->RegisterPropertyBoolean('SensorInvert', false);
+        $this->RegisterPropertyInteger('UnreachID', 0);
+        $this->RegisterPropertyInteger('DutyCycleID', 0);
+        $this->RegisterPropertyInteger('DutyCycleMax', 80);
 
         // Antrieb
         $this->RegisterPropertyInteger('DriveMode', self::MODE_OPEN_STOP_CLOSE_STOP);
@@ -98,6 +101,15 @@ class Garagentor extends IPSModule
         $this->RegisterPropertyString('NightFrom', '22:00');
         $this->RegisterPropertyString('NightTo', '06:00');
 
+        // Geofence-Webhook (z. B. EgiGeoZone)
+        $this->RegisterPropertyBoolean('GeofenceEnabled', false);
+        $this->RegisterPropertyString('GeofenceUser', '');
+        $this->RegisterPropertyString('GeofencePassword', '');
+        $this->RegisterPropertyString('GeofenceToken', '');
+        $this->RegisterPropertyString('GeofenceZone', '');
+        $this->RegisterPropertyInteger('GeofenceMaxAge', 600);
+        $this->RegisterPropertyInteger('GeofenceTimeoutMin', 0);
+
         // Benachrichtigungskanäle
         $this->RegisterPropertyBoolean('PushEnabled', false);
         $this->RegisterPropertyInteger('PushVisuID', 0);
@@ -117,6 +129,8 @@ class Garagentor extends IPSModule
         $this->RegisterPropertyBoolean('NotifyNight', true);
         $this->RegisterPropertyBoolean('NotifyExternal', false);
         $this->RegisterPropertyBoolean('NotifyMovement', false);
+        $this->RegisterPropertyBoolean('NotifySecondFactor', true);
+        $this->RegisterPropertyBoolean('NotifyConnection', true);
 
         // Laufzeitdaten
         $this->RegisterAttributeInteger('Direction', -1);
@@ -130,14 +144,20 @@ class Garagentor extends IPSModule
         $this->RegisterAttributeString('LearnMode', '');
         $this->RegisterAttributeFloat('LearnStart', 0.0);
         $this->RegisterAttributeString('ButtonTimes', '{}');
+        $this->RegisterAttributeBoolean('ConnectionLost', false);
+        $this->RegisterAttributeString('HookFails', '[]');
+        $this->RegisterAttributeInteger('HookLockUntil', 0);
 
         // Timer (rufen RequestAction mit dem Timernamen auf)
-        foreach (['SequenceTimer', 'MotionTimer', 'ConfirmTimer', 'PositionTimer', 'OpenTooLongTimer', 'ImpulseOffTimer'] as $timer) {
+        foreach (['SequenceTimer', 'MotionTimer', 'ConfirmTimer', 'PositionTimer', 'OpenTooLongTimer', 'ImpulseOffTimer', 'ReconnectTimer', 'NearbyTimer'] as $timer) {
             $this->RegisterTimer($timer, 0, 'IPS_RequestAction($_IPS[\'TARGET\'], \'' . $timer . '\', 0);');
         }
 
         $this->RequireParent(self::CLIENT_SOCKET);
         $this->RegisterMessage(0, IPS_KERNELSTARTED);
+
+        // Eigene Kachel für die Kachel-Visualisierung (HTML-SDK, ab Symcon 7.1)
+        $this->SetVisualizationType(1);
     }
 
     public function ApplyChanges()
@@ -153,6 +173,7 @@ class Garagentor extends IPSModule
         $this->RegisterVariableBoolean('StateSafe', 'Status verlässlich', '', 40);
         $this->RegisterVariableBoolean('CallControl', 'Anrufsteuerung aktiv', '~Switch', 50);
         $this->EnableAction('CallControl');
+        $this->RegisterVariableBoolean('Nearby', 'Geofence: in der Nähe', '~Presence', 55);
         $this->RegisterVariableString('LastCaller', 'Letzter Anrufer', '', 60);
         $this->RegisterVariableString('EventLog', 'Ereignisprotokoll', '~HTMLBox', 70);
 
@@ -163,10 +184,16 @@ class Garagentor extends IPSModule
         // Nachrichten neu registrieren
         foreach ($this->GetMessageList() as $senderID => $messages) {
             foreach ($messages as $message) {
-                if ($message === VM_UPDATE) {
+                if ($message !== IPS_KERNELSTARTED) {
                     $this->UnregisterMessage($senderID, $message);
                 }
             }
+        }
+        $this->RegisterMessage($this->InstanceID, FM_CONNECT);
+        $this->RegisterMessage($this->InstanceID, FM_DISCONNECT);
+        $parentID = $this->parentID();
+        if ($parentID > 0) {
+            $this->RegisterMessage($parentID, IM_CHANGESTATUS);
         }
         foreach ($this->GetReferenceList() as $ref) {
             $this->UnregisterReference($ref);
@@ -197,7 +224,19 @@ class Garagentor extends IPSModule
         }
         $this->SetStatus(102);
 
+        if ($this->ReadPropertyBoolean('GeofenceEnabled')) {
+            $this->registerHook($this->hookPath());
+        }
+
         $this->initState();
+        $this->checkConnection();
+        $this->updateTile();
+    }
+
+    public function GetConfigurationForm()
+    {
+        $form = file_get_contents(__DIR__ . '/form.json');
+        return str_replace('%HOOK%', $this->hookPath(), $form);
     }
 
     public function GetConfigurationForParent()
@@ -214,6 +253,14 @@ class Garagentor extends IPSModule
     {
         if ($Message === IPS_KERNELSTARTED) {
             $this->ApplyChanges();
+            return;
+        }
+        if ($Message === FM_CONNECT || $Message === FM_DISCONNECT) {
+            $this->ApplyChanges();
+            return;
+        }
+        if ($Message === IM_CHANGESTATUS) {
+            $this->checkConnection();
             return;
         }
         if ($Message !== VM_UPDATE) {
@@ -260,6 +307,19 @@ class Garagentor extends IPSModule
             case 'CallControl':
                 $this->SetValue('CallControl', (bool) $Value);
                 $this->addLog('Visualisierung', 'Anrufsteuerung ' . ($Value ? 'aktiviert' : 'gesperrt'));
+                $this->updateTile();
+                break;
+            case 'SendNotification':
+                $this->deliverNotification((string) $Value);
+                break;
+            case 'ReconnectTimer':
+                $this->reconnect();
+                break;
+            case 'NearbyTimer':
+                $this->SetTimerInterval('NearbyTimer', 0);
+                $this->SetValue('Nearby', false);
+                $this->addLog('Geofence', 'In der Nähe nach Zeitablauf zurückgesetzt');
+                $this->updateTile();
                 break;
             case 'SequenceTimer':
                 $this->processSequence();
@@ -272,6 +332,7 @@ class Garagentor extends IPSModule
                 break;
             case 'PositionTimer':
                 $this->SetValue('Position', (int) round($this->currentPosition()));
+                $this->updateTile();
                 break;
             case 'OpenTooLongTimer':
                 $this->onOpenTooLongTimer();
@@ -405,6 +466,17 @@ class Garagentor extends IPSModule
         if (!$this->inTimeWindow((string) ($entry['From'] ?? ''), (string) ($entry['To'] ?? ''))) {
             $this->rejectCall($label, 'außerhalb des Zeitfensters');
             return;
+        }
+
+        // Zweiter Faktor: frei wählbare Bedingungsvariable (z. B. Geofence "in der Nähe")
+        $conditionID = (int) ($entry['ConditionID'] ?? 0);
+        if ($conditionID > 0) {
+            if (!IPS_VariableExists($conditionID) || !GetValue($conditionID)) {
+                $reason = IPS_VariableExists($conditionID) ? 'zweiter Faktor nicht erfüllt (' . IPS_GetName($conditionID) . ')' : 'Bedingungsvariable fehlt';
+                $this->rejectCall($label, $reason, false);
+                $this->notify('Garage: Anruf blockiert', 'Anruf von ' . $label . ' nicht ausgeführt: ' . $reason . '. Falls du das nicht warst, könnte die Rufnummer gefälscht sein.', 'NotifySecondFactor', 1);
+                return;
+            }
         }
 
         // Rate-Limit
@@ -622,7 +694,7 @@ class Garagentor extends IPSModule
                     case 'vent':
                         array_shift($steps);
                         if (!$this->sendImpulse()) {
-                            $this->abortSequence('Aktor nicht erreichbar');
+                            $this->abortSequence($this->GetBuffer('ImpulseError'), true);
                             return;
                         }
                         if ($step['t'] === 'vent') {
@@ -690,13 +762,30 @@ class Garagentor extends IPSModule
         $this->WriteAttributeFloat('SeqDeadline', 0.0);
     }
 
-    private function abortSequence(string $reason): void
+    private function abortSequence(string $reason, bool $actorProblem = false): void
     {
         $this->cancelSequence();
         $this->addLog('Modul', 'Sequenz abgebrochen: ' . $reason);
-        if ($reason === 'Aktor nicht erreichbar') {
-            $this->notify('Garage: Störung', 'Der Schaltaktor ist nicht erreichbar, das Tor wurde nicht bewegt.', 'NotifyFault', 1);
+        if ($actorProblem) {
+            $this->notify('Garage: Störung', 'Kein Impuls gesendet: ' . $reason . '. Das Tor wurde nicht bewegt.', 'NotifyFault', 1);
         }
+    }
+
+    /** Liefert einen Grund, warum gerade kein Impuls gesendet werden darf, sonst null. */
+    private function actorBlocked(): ?string
+    {
+        $unreachID = $this->ReadPropertyInteger('UnreachID');
+        if ($unreachID > 0 && IPS_VariableExists($unreachID) && GetValue($unreachID)) {
+            return 'Aktor laut Zentrale nicht erreichbar (UNREACH)';
+        }
+        $dutyID = $this->ReadPropertyInteger('DutyCycleID');
+        if ($dutyID > 0 && IPS_VariableExists($dutyID)) {
+            $duty = (float) GetValue($dutyID);
+            if ($duty >= $this->ReadPropertyInteger('DutyCycleMax')) {
+                return 'Duty Cycle zu hoch (' . round($duty) . ' %)';
+            }
+        }
+        return null;
     }
 
     // ------------------------------------------------------------------
@@ -707,6 +796,14 @@ class Garagentor extends IPSModule
     {
         $actorID = $this->ReadPropertyInteger('ActorID');
         $ms = max(100, $this->ReadPropertyInteger('ImpulseMs'));
+
+        $blocked = $this->actorBlocked();
+        if ($blocked !== null) {
+            $this->SetBuffer('ImpulseError', $blocked);
+            $this->LogMessage('Impuls nicht gesendet: ' . $blocked, KL_WARNING);
+            return false;
+        }
+        $this->SetBuffer('ImpulseError', 'Aktor nicht erreichbar');
 
         if ($this->ReadPropertyInteger('ImpulseMethod') === self::IMPULSE_ON_TIME) {
             $ok = @HM_WriteValueFloat($actorID, 'ON_TIME', $ms / 1000);
@@ -817,6 +914,7 @@ class Garagentor extends IPSModule
                 $this->notify('Garage', 'Tor ist jetzt ' . self::STATE_NAMES[$newState] . '.', 'NotifyMovement');
             }
         }
+        $this->updateTile();
     }
 
     private function state(): int
@@ -1067,6 +1165,21 @@ class Garagentor extends IPSModule
         if (!$this->ReadPropertyBoolean($flag)) {
             return;
         }
+        $this->SendDebug('Benachrichtigung', $title . ': ' . $text, 0);
+        // Im Hintergrund senden, damit Telegram/Pushover nie eine Impulsfolge verzögern
+        $payload = json_encode(['title' => $title, 'text' => $text, 'priority' => $priority]);
+        IPS_RunScriptText('IPS_RequestAction(' . $this->InstanceID . ', \'SendNotification\', ' . var_export($payload, true) . ');');
+    }
+
+    private function deliverNotification(string $payload): void
+    {
+        $data = json_decode($payload, true);
+        if (!is_array($data)) {
+            return;
+        }
+        $title = (string) $data['title'];
+        $text = (string) $data['text'];
+        $priority = (int) $data['priority'];
 
         if ($this->ReadPropertyBoolean('PushEnabled')) {
             $visuID = $this->ReadPropertyInteger('PushVisuID');
@@ -1142,6 +1255,7 @@ class Garagentor extends IPSModule
     private function setLastCaller(string $label, string $result): void
     {
         $this->SetValue('LastCaller', date('d.m. H:i') . ' ' . $label . ': ' . $result);
+        $this->updateTile();
     }
 
     private function addLog(string $source, string $message): void
@@ -1165,6 +1279,221 @@ class Garagentor extends IPSModule
         }
         $html .= '</table>';
         $this->SetValue('EventLog', $html);
+    }
+
+    // ------------------------------------------------------------------
+    // Kachel-Visualisierung (HTML-SDK)
+    // ------------------------------------------------------------------
+
+    public function GetVisualizationTile()
+    {
+        $initial = '<script>handleMessage(' . json_encode($this->tileData()) . ');</script>';
+        return file_get_contents(__DIR__ . '/module.html') . $initial;
+    }
+
+    private function tileData(): string
+    {
+        $state = $this->state();
+        return json_encode([
+            'status'     => $state,
+            'statusText' => self::STATE_NAMES[$state] ?? '?',
+            'position'   => (int) round($this->currentPosition()),
+            'safe'       => (bool) $this->GetValue('StateSafe'),
+            'call'       => (bool) $this->GetValue('CallControl'),
+            'lastCaller' => (string) $this->GetValue('LastCaller'),
+            'nearby'     => $this->ReadPropertyBoolean('GeofenceEnabled') ? (bool) $this->GetValue('Nearby') : null,
+        ]);
+    }
+
+    private function updateTile(): void
+    {
+        @$this->UpdateVisualizationValue($this->tileData());
+    }
+
+    // ------------------------------------------------------------------
+    // Überwachung der FRITZ!Box-Verbindung
+    // ------------------------------------------------------------------
+
+    private function parentID(): int
+    {
+        return (int) IPS_GetInstance($this->InstanceID)['ConnectionID'];
+    }
+
+    private function checkConnection(): void
+    {
+        if (trim($this->ReadPropertyString('FritzHost')) === '') {
+            $this->SetTimerInterval('ReconnectTimer', 0);
+            return;
+        }
+        $parentID = $this->parentID();
+        $ok = $parentID > 0 && IPS_InstanceExists($parentID) && IPS_GetInstance($parentID)['InstanceStatus'] === 102;
+        $lost = $this->ReadAttributeBoolean('ConnectionLost');
+
+        if (!$ok && !$lost) {
+            $this->WriteAttributeBoolean('ConnectionLost', true);
+            $this->addLog('Anrufmonitor', 'Verbindung zur FRITZ!Box verloren, neuer Versuch jede Minute');
+            $this->notify('Garage: Anrufmonitor getrennt', 'Die Verbindung zur FRITZ!Box ist unterbrochen. Öffnen per Anruf funktioniert gerade nicht.', 'NotifyConnection', 1);
+            $this->SetTimerInterval('ReconnectTimer', 60000);
+        } elseif ($ok && $lost) {
+            $this->WriteAttributeBoolean('ConnectionLost', false);
+            $this->SetTimerInterval('ReconnectTimer', 0);
+            $this->addLog('Anrufmonitor', 'Verbindung zur FRITZ!Box wiederhergestellt');
+            $this->notify('Garage: Anrufmonitor verbunden', 'Die Verbindung zur FRITZ!Box steht wieder.', 'NotifyConnection');
+        } elseif ($ok) {
+            $this->SetTimerInterval('ReconnectTimer', 0);
+        }
+    }
+
+    private function reconnect(): void
+    {
+        $parentID = $this->parentID();
+        if ($parentID <= 0 || !IPS_InstanceExists($parentID)) {
+            return;
+        }
+        if (IPS_GetInstance($parentID)['InstanceStatus'] === 102) {
+            $this->checkConnection();
+            return;
+        }
+        $this->SendDebug('Anrufmonitor', 'Neuer Verbindungsversuch', 0);
+        @IPS_SetProperty($parentID, 'Host', trim($this->ReadPropertyString('FritzHost')));
+        @IPS_SetProperty($parentID, 'Port', $this->ReadPropertyInteger('FritzPort'));
+        @IPS_SetProperty($parentID, 'Open', true);
+        @IPS_ApplyChanges($parentID);
+    }
+
+    // ------------------------------------------------------------------
+    // Geofence-Webhook (EgiGeoZone o. Ä.)
+    // ------------------------------------------------------------------
+
+    private function hookPath(): string
+    {
+        return '/hook/garagentor_' . $this->InstanceID;
+    }
+
+    private function registerHook(string $hook): void
+    {
+        $ids = IPS_GetInstanceListByModuleID('{015A6EB8-D6E5-4B93-B496-0D3F77AE9FE1}');
+        if (count($ids) === 0) {
+            $this->LogMessage('Keine WebHook Control Instanz gefunden', KL_WARNING);
+            return;
+        }
+        $hooks = json_decode(IPS_GetProperty($ids[0], 'Hooks'), true) ?: [];
+        foreach ($hooks as $index => $entry) {
+            if ($entry['Hook'] === $hook) {
+                if ((int) $entry['TargetID'] === $this->InstanceID) {
+                    return;
+                }
+                $hooks[$index]['TargetID'] = $this->InstanceID;
+                IPS_SetProperty($ids[0], 'Hooks', json_encode($hooks));
+                IPS_ApplyChanges($ids[0]);
+                return;
+            }
+        }
+        $hooks[] = ['Hook' => $hook, 'TargetID' => $this->InstanceID];
+        IPS_SetProperty($ids[0], 'Hooks', json_encode($hooks));
+        IPS_ApplyChanges($ids[0]);
+    }
+
+    /**
+     * Empfängt Geofence-Meldungen. Abgesichert durch Basic-Auth (Pflicht), optionalen
+     * geheimen Token, Sperre nach Fehlversuchen, Zonenfilter und Altersprüfung.
+     */
+    protected function ProcessHookData()
+    {
+        if (!$this->ReadPropertyBoolean('GeofenceEnabled')) {
+            http_response_code(404);
+            return;
+        }
+        $remote = $_SERVER['REMOTE_ADDR'] ?? '?';
+
+        // Sperre nach Fehlversuchen
+        if (time() < $this->ReadAttributeInteger('HookLockUntil')) {
+            http_response_code(429);
+            echo 'Gesperrt';
+            return;
+        }
+
+        $user = $this->ReadPropertyString('GeofenceUser');
+        $pass = $this->ReadPropertyString('GeofencePassword');
+        if ($user === '' || strlen($pass) < 12) {
+            http_response_code(503);
+            echo 'Webhook nicht konfiguriert';
+            $this->LogMessage('Geofence-Webhook: Benutzer und Passwort (mind. 12 Zeichen) setzen', KL_WARNING);
+            return;
+        }
+        if (!isset($_SERVER['PHP_AUTH_USER'])) {
+            header('WWW-Authenticate: Basic realm="Garage"');
+            http_response_code(401);
+            return;
+        }
+        $authOk = hash_equals($user, (string) $_SERVER['PHP_AUTH_USER']) && hash_equals($pass, (string) ($_SERVER['PHP_AUTH_PW'] ?? ''));
+        $token = $this->ReadPropertyString('GeofenceToken');
+        if ($authOk && $token !== '') {
+            $authOk = hash_equals($token, (string) ($_GET['token'] ?? ''));
+        }
+        if (!$authOk) {
+            $this->hookFailed($remote);
+            header('WWW-Authenticate: Basic realm="Garage"');
+            http_response_code(401);
+            return;
+        }
+        $this->WriteAttributeString('HookFails', '[]');
+
+        // Zonenfilter
+        $zone = trim($this->ReadPropertyString('GeofenceZone'));
+        $name = (string) ($_REQUEST['name'] ?? $_REQUEST['id'] ?? '');
+        if ($zone !== '' && strcasecmp($zone, $name) !== 0) {
+            http_response_code(200);
+            echo 'Andere Zone ignoriert';
+            return;
+        }
+
+        // Alte oder wiederholte Meldungen verwerfen
+        $maxAge = $this->ReadPropertyInteger('GeofenceMaxAge');
+        if ($maxAge > 0 && isset($_REQUEST['date'])) {
+            $ts = strtotime((string) $_REQUEST['date']);
+            if ($ts === false || abs(time() - $ts) > $maxAge) {
+                http_response_code(400);
+                echo 'Meldung zu alt';
+                $this->addLog('Geofence', 'Meldung verworfen: Zeitstempel ungültig oder zu alt');
+                return;
+            }
+        }
+
+        $entry = strtolower((string) ($_REQUEST['entry'] ?? $_REQUEST['trigger'] ?? ''));
+        if (in_array($entry, ['1', 'true', 'enter', 'entry', 'arrive'], true)) {
+            $nearby = true;
+        } elseif (in_array($entry, ['0', 'false', 'exit', 'leave'], true)) {
+            $nearby = false;
+        } else {
+            http_response_code(400);
+            echo 'Parameter entry fehlt';
+            return;
+        }
+
+        $this->SetValue('Nearby', $nearby);
+        $minutes = $this->ReadPropertyInteger('GeofenceTimeoutMin');
+        $this->SetTimerInterval('NearbyTimer', ($nearby && $minutes > 0) ? $minutes * 60000 : 0);
+        $this->addLog('Geofence', ($nearby ? 'Zone betreten' : 'Zone verlassen') . ($name !== '' ? ' (' . $name . ')' : ''));
+        $this->updateTile();
+        echo 'OK';
+    }
+
+    private function hookFailed(string $remote): void
+    {
+        $now = time();
+        $fails = array_values(array_filter(json_decode($this->ReadAttributeString('HookFails'), true) ?: [], function ($t) use ($now) {
+            return $now - $t < 900;
+        }));
+        $fails[] = $now;
+        $this->WriteAttributeString('HookFails', json_encode($fails));
+        $this->addLog('Geofence', 'Fehlgeschlagene Anmeldung von ' . $remote);
+        if (count($fails) >= 5) {
+            $this->WriteAttributeInteger('HookLockUntil', $now + 900);
+            $this->WriteAttributeString('HookFails', '[]');
+            $this->addLog('Geofence', 'Webhook nach 5 Fehlversuchen für 15 Minuten gesperrt');
+            $this->notify('Garage: Webhook gesperrt', '5 fehlgeschlagene Anmeldungen am Geofence-Webhook (zuletzt von ' . $remote . '). Gesperrt für 15 Minuten.', 'NotifySecondFactor', 1);
+        }
     }
 
     // ------------------------------------------------------------------

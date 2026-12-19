@@ -5,17 +5,66 @@
             "caption": "Geräte",
             "expanded": true,
             "items": [
-                { "type": "SelectInstance", "name": "ActorID", "caption": "Schaltaktor (HomeMatic, Kanal mit STATE)" },
                 {
-                    "type": "Select", "name": "ImpulseMethod", "caption": "Impulsmethode",
+                    "type": "SelectInstance",
+                    "name": "ActorID",
+                    "caption": "Schaltaktor (HomeMatic, Kanal mit STATE)"
+                },
+                {
+                    "type": "Select",
+                    "name": "ImpulseMethod",
+                    "caption": "Impulsmethode",
                     "options": [
-                        { "caption": "ON_TIME (Aktor schaltet selbst ab, empfohlen)", "value": 0 },
-                        { "caption": "Ein/Aus mit Timer", "value": 1 }
+                        {
+                            "caption": "ON_TIME (Aktor schaltet selbst ab, empfohlen)",
+                            "value": 0
+                        },
+                        {
+                            "caption": "Ein/Aus mit Timer",
+                            "value": 1
+                        }
                     ]
                 },
-                { "type": "NumberSpinner", "name": "ImpulseMs", "caption": "Impulsdauer", "suffix": "ms", "minimum": 100, "maximum": 5000 },
-                { "type": "SelectVariable", "name": "SensorID", "caption": "Kontaktsensor (STATE des Fensterkontakts)" },
-                { "type": "CheckBox", "name": "SensorInvert", "caption": "Sensor invertieren (Standard: false/0 = Tor zu)" }
+                {
+                    "type": "NumberSpinner",
+                    "name": "ImpulseMs",
+                    "caption": "Impulsdauer",
+                    "suffix": "ms",
+                    "minimum": 100,
+                    "maximum": 5000
+                },
+                {
+                    "type": "SelectVariable",
+                    "name": "SensorID",
+                    "caption": "Kontaktsensor (STATE des Fensterkontakts)"
+                },
+                {
+                    "type": "CheckBox",
+                    "name": "SensorInvert",
+                    "caption": "Sensor invertieren (Standard: false/0 = Tor zu)"
+                },
+                {
+                    "type": "Label",
+                    "caption": "Optional: Impuls nur senden, wenn der Aktor erreichbar ist und der Duty Cycle passt."
+                },
+                {
+                    "type": "SelectVariable",
+                    "name": "UnreachID",
+                    "caption": "UNREACH-Variable des Aktors (Wartungskanal 0)"
+                },
+                {
+                    "type": "SelectVariable",
+                    "name": "DutyCycleID",
+                    "caption": "Duty-Cycle-Variable (%, z. B. Systemvariable der RaspberryMatic)"
+                },
+                {
+                    "type": "NumberSpinner",
+                    "name": "DutyCycleMax",
+                    "caption": "Kein Impuls ab Duty Cycle",
+                    "suffix": "%",
+                    "minimum": 1,
+                    "maximum": 100
+                }
             ]
         },
         {
@@ -23,74 +72,260 @@
             "caption": "Antrieb und Laufzeiten",
             "items": [
                 {
-                    "type": "Select", "name": "DriveMode", "caption": "Impulsfolge des Antriebs",
+                    "type": "Select",
+                    "name": "DriveMode",
+                    "caption": "Impulsfolge des Antriebs",
                     "options": [
-                        { "caption": "Auf - Stopp - Zu - Stopp", "value": 0 },
-                        { "caption": "Auf - Zu (Umkehr ohne Stopp)", "value": 1 }
+                        {
+                            "caption": "Auf - Stopp - Zu - Stopp",
+                            "value": 0
+                        },
+                        {
+                            "caption": "Auf - Zu (Umkehr ohne Stopp)",
+                            "value": 1
+                        }
                     ]
                 },
-                { "type": "NumberSpinner", "name": "PauseMs", "caption": "Pause zwischen Impulsen einer Sequenz", "suffix": "ms", "minimum": 300, "maximum": 10000 },
-                { "type": "NumberSpinner", "name": "RuntimeOpen", "caption": "Laufzeit Auf", "suffix": "ms", "minimum": 1000, "maximum": 120000 },
-                { "type": "NumberSpinner", "name": "RuntimeClose", "caption": "Laufzeit Zu", "suffix": "ms", "minimum": 1000, "maximum": 120000 },
-                { "type": "NumberSpinner", "name": "ToleranceMs", "caption": "Toleranz bis Störung beim Schließen", "suffix": "ms", "minimum": 0, "maximum": 60000 },
-                { "type": "NumberSpinner", "name": "ConfirmMs", "caption": "Sensor muss nach Öffnen-Impuls 'nicht zu' melden innerhalb", "suffix": "ms", "minimum": 1000, "maximum": 60000 },
-                { "type": "Label", "caption": "Laufzeiten einlernen: Buttons unten unter 'Einlernen'." }
+                {
+                    "type": "NumberSpinner",
+                    "name": "PauseMs",
+                    "caption": "Pause zwischen Impulsen einer Sequenz",
+                    "suffix": "ms",
+                    "minimum": 300,
+                    "maximum": 10000
+                },
+                {
+                    "type": "NumberSpinner",
+                    "name": "RuntimeOpen",
+                    "caption": "Laufzeit Auf",
+                    "suffix": "ms",
+                    "minimum": 1000,
+                    "maximum": 120000
+                },
+                {
+                    "type": "NumberSpinner",
+                    "name": "RuntimeClose",
+                    "caption": "Laufzeit Zu",
+                    "suffix": "ms",
+                    "minimum": 1000,
+                    "maximum": 120000
+                },
+                {
+                    "type": "NumberSpinner",
+                    "name": "ToleranceMs",
+                    "caption": "Toleranz bis Störung beim Schließen",
+                    "suffix": "ms",
+                    "minimum": 0,
+                    "maximum": 60000
+                },
+                {
+                    "type": "NumberSpinner",
+                    "name": "ConfirmMs",
+                    "caption": "Sensor muss nach Öffnen-Impuls 'nicht zu' melden innerhalb",
+                    "suffix": "ms",
+                    "minimum": 1000,
+                    "maximum": 60000
+                },
+                {
+                    "type": "Label",
+                    "caption": "Laufzeiten einlernen: Buttons unten unter 'Einlernen'."
+                }
             ]
         },
         {
             "type": "ExpansionPanel",
             "caption": "Lüftung",
             "items": [
-                { "type": "NumberSpinner", "name": "VentMs", "caption": "Fahrzeit bis Lüftungsposition", "suffix": "ms", "minimum": 500, "maximum": 30000 },
-                { "type": "NumberSpinner", "name": "LatencyMs", "caption": "Korrektur Funklaufzeit (+/-)", "suffix": "ms", "minimum": -2000, "maximum": 2000 },
-                { "type": "Label", "caption": "Die Fahrzeit muss so lang sein, dass der Kontaktsensor sicher 'nicht zu' meldet." }
+                {
+                    "type": "NumberSpinner",
+                    "name": "VentMs",
+                    "caption": "Fahrzeit bis Lüftungsposition",
+                    "suffix": "ms",
+                    "minimum": 500,
+                    "maximum": 30000
+                },
+                {
+                    "type": "NumberSpinner",
+                    "name": "LatencyMs",
+                    "caption": "Korrektur Funklaufzeit (+/-)",
+                    "suffix": "ms",
+                    "minimum": -2000,
+                    "maximum": 2000
+                },
+                {
+                    "type": "Label",
+                    "caption": "Die Fahrzeit muss so lang sein, dass der Kontaktsensor sicher 'nicht zu' meldet."
+                }
             ]
         },
         {
             "type": "ExpansionPanel",
             "caption": "Anruf (FRITZ!Box-Anrufmonitor)",
             "items": [
-                { "type": "Label", "caption": "Anrufmonitor einmalig aktivieren: an einem Telefon der FRITZ!Box #96*5* wählen." },
-                { "type": "ValidationTextBox", "name": "FritzHost", "caption": "FRITZ!Box Adresse (z. B. 192.168.178.1)" },
-                { "type": "NumberSpinner", "name": "FritzPort", "caption": "Port", "minimum": 1, "maximum": 65535 },
-                { "type": "ValidationTextBox", "name": "TargetNumbers", "caption": "Garagen-Rufnummer(n), durch Komma getrennt" },
-                { "type": "ValidationTextBox", "name": "CountryCode", "caption": "Ländervorwahl ohne +" },
                 {
-                    "type": "List", "name": "Whitelist", "caption": "Freigegebene Rufnummern (Zeitfenster leer = immer)",
-                    "rowCount": 6, "add": true, "delete": true,
+                    "type": "Label",
+                    "caption": "Anrufmonitor einmalig aktivieren: an einem Telefon der FRITZ!Box #96*5* wählen."
+                },
+                {
+                    "type": "ValidationTextBox",
+                    "name": "FritzHost",
+                    "caption": "FRITZ!Box Adresse (z. B. 192.168.178.1)"
+                },
+                {
+                    "type": "NumberSpinner",
+                    "name": "FritzPort",
+                    "caption": "Port",
+                    "minimum": 1,
+                    "maximum": 65535
+                },
+                {
+                    "type": "ValidationTextBox",
+                    "name": "TargetNumbers",
+                    "caption": "Garagen-Rufnummer(n), durch Komma getrennt"
+                },
+                {
+                    "type": "ValidationTextBox",
+                    "name": "CountryCode",
+                    "caption": "Ländervorwahl ohne +"
+                },
+                {
+                    "type": "List",
+                    "name": "Whitelist",
+                    "caption": "Freigegebene Rufnummern (Zeitfenster leer = immer, Bedingung leer = ohne Geofence)",
+                    "rowCount": 6,
+                    "add": true,
+                    "delete": true,
                     "columns": [
-                        { "caption": "Aktiv", "name": "Active", "width": "70px", "add": true, "edit": { "type": "CheckBox" } },
-                        { "caption": "Name", "name": "Name", "width": "180px", "add": "", "edit": { "type": "ValidationTextBox" } },
-                        { "caption": "Rufnummer", "name": "Number", "width": "180px", "add": "", "edit": { "type": "ValidationTextBox" } },
-                        { "caption": "Von (HH:MM)", "name": "From", "width": "110px", "add": "", "edit": { "type": "ValidationTextBox" } },
-                        { "caption": "Bis (HH:MM)", "name": "To", "width": "auto", "add": "", "edit": { "type": "ValidationTextBox" } }
+                        {
+                            "caption": "Aktiv",
+                            "name": "Active",
+                            "width": "70px",
+                            "add": true,
+                            "edit": {
+                                "type": "CheckBox"
+                            }
+                        },
+                        {
+                            "caption": "Name",
+                            "name": "Name",
+                            "width": "180px",
+                            "add": "",
+                            "edit": {
+                                "type": "ValidationTextBox"
+                            }
+                        },
+                        {
+                            "caption": "Rufnummer",
+                            "name": "Number",
+                            "width": "180px",
+                            "add": "",
+                            "edit": {
+                                "type": "ValidationTextBox"
+                            }
+                        },
+                        {
+                            "caption": "Von (HH:MM)",
+                            "name": "From",
+                            "width": "110px",
+                            "add": "",
+                            "edit": {
+                                "type": "ValidationTextBox"
+                            }
+                        },
+                        {
+                            "caption": "Bis (HH:MM)",
+                            "name": "To",
+                            "width": "110px",
+                            "add": "",
+                            "edit": {
+                                "type": "ValidationTextBox"
+                            }
+                        },
+                        {
+                            "caption": "Bedingung (z. B. Geofence)",
+                            "name": "ConditionID",
+                            "width": "auto",
+                            "add": 0,
+                            "edit": {
+                                "type": "SelectVariable"
+                            }
+                        }
                     ]
                 },
-                { "type": "NumberSpinner", "name": "CallMinInterval", "caption": "Mindestabstand zwischen zwei Öffnungen", "suffix": "s", "minimum": 0, "maximum": 3600 },
-                { "type": "NumberSpinner", "name": "CallMaxPerHour", "caption": "Max. Öffnungen pro Stunde (danach Sperre, 0 = aus)", "minimum": 0, "maximum": 100 }
+                {
+                    "type": "NumberSpinner",
+                    "name": "CallMinInterval",
+                    "caption": "Mindestabstand zwischen zwei Öffnungen",
+                    "suffix": "s",
+                    "minimum": 0,
+                    "maximum": 3600
+                },
+                {
+                    "type": "NumberSpinner",
+                    "name": "CallMaxPerHour",
+                    "caption": "Max. Öffnungen pro Stunde (danach Sperre, 0 = aus)",
+                    "minimum": 0,
+                    "maximum": 100
+                }
             ]
         },
         {
             "type": "ExpansionPanel",
             "caption": "Taster",
             "items": [
-                { "type": "Label", "caption": "HM-PB-6-WM55: je Taste die Variable PRESS_SHORT bzw. PRESS_LONG des Kanals wählen." },
                 {
-                    "type": "List", "name": "Buttons", "caption": "Taster-Zuordnung",
-                    "rowCount": 6, "add": true, "delete": true,
+                    "type": "Label",
+                    "caption": "HM-PB-6-WM55: je Taste die Variable PRESS_SHORT bzw. PRESS_LONG des Kanals wählen."
+                },
+                {
+                    "type": "List",
+                    "name": "Buttons",
+                    "caption": "Taster-Zuordnung",
+                    "rowCount": 6,
+                    "add": true,
+                    "delete": true,
                     "columns": [
-                        { "caption": "Variable", "name": "VariableID", "width": "400px", "add": 0, "edit": { "type": "SelectVariable" } },
                         {
-                            "caption": "Aktion", "name": "Action", "width": "auto", "add": 5,
+                            "caption": "Variable",
+                            "name": "VariableID",
+                            "width": "400px",
+                            "add": 0,
+                            "edit": {
+                                "type": "SelectVariable"
+                            }
+                        },
+                        {
+                            "caption": "Aktion",
+                            "name": "Action",
+                            "width": "auto",
+                            "add": 5,
                             "edit": {
                                 "type": "Select",
                                 "options": [
-                                    { "caption": "Öffnen", "value": 1 },
-                                    { "caption": "Schließen", "value": 2 },
-                                    { "caption": "Stopp", "value": 3 },
-                                    { "caption": "Lüftung", "value": 4 },
-                                    { "caption": "Umschalten (Auf/Zu/Stopp)", "value": 5 },
-                                    { "caption": "Einzelimpuls", "value": 6 }
+                                    {
+                                        "caption": "Öffnen",
+                                        "value": 1
+                                    },
+                                    {
+                                        "caption": "Schließen",
+                                        "value": 2
+                                    },
+                                    {
+                                        "caption": "Stopp",
+                                        "value": 3
+                                    },
+                                    {
+                                        "caption": "Lüftung",
+                                        "value": 4
+                                    },
+                                    {
+                                        "caption": "Umschalten (Auf/Zu/Stopp)",
+                                        "value": 5
+                                    },
+                                    {
+                                        "caption": "Einzelimpuls",
+                                        "value": 6
+                                    }
                                 ]
                             }
                         }
@@ -102,84 +337,314 @@
             "type": "ExpansionPanel",
             "caption": "Überwachung",
             "items": [
-                { "type": "NumberSpinner", "name": "OpenTooLongMin", "caption": "Meldung, wenn Tor länger offen als (0 = aus)", "suffix": "min", "minimum": 0, "maximum": 1440 },
-                { "type": "ValidationTextBox", "name": "NightFrom", "caption": "Nachtzeit von (HH:MM)" },
-                { "type": "ValidationTextBox", "name": "NightTo", "caption": "Nachtzeit bis (HH:MM)" }
+                {
+                    "type": "NumberSpinner",
+                    "name": "OpenTooLongMin",
+                    "caption": "Meldung, wenn Tor länger offen als (0 = aus)",
+                    "suffix": "min",
+                    "minimum": 0,
+                    "maximum": 1440
+                },
+                {
+                    "type": "ValidationTextBox",
+                    "name": "NightFrom",
+                    "caption": "Nachtzeit von (HH:MM)"
+                },
+                {
+                    "type": "ValidationTextBox",
+                    "name": "NightTo",
+                    "caption": "Nachtzeit bis (HH:MM)"
+                }
+            ]
+        },
+        {
+            "type": "ExpansionPanel",
+            "caption": "Geofence-Webhook (EgiGeoZone)",
+            "items": [
+                {
+                    "type": "CheckBox",
+                    "name": "GeofenceEnabled",
+                    "caption": "Webhook aktivieren"
+                },
+                {
+                    "type": "Label",
+                    "caption": "Adresse für EgiGeoZone: https://<deine Connect-Adresse>%HOOK%  (nur HTTPS über Symcon Connect verwenden)"
+                },
+                {
+                    "type": "ValidationTextBox",
+                    "name": "GeofenceUser",
+                    "caption": "Benutzername (Basic-Auth)"
+                },
+                {
+                    "type": "PasswordTextBox",
+                    "name": "GeofencePassword",
+                    "caption": "Passwort (mind. 12 Zeichen, besser 20+)"
+                },
+                {
+                    "type": "PasswordTextBox",
+                    "name": "GeofenceToken",
+                    "caption": "Zusätzlicher geheimer Token (optional, als ?token=... in der URL)"
+                },
+                {
+                    "type": "ValidationTextBox",
+                    "name": "GeofenceZone",
+                    "caption": "Nur diese Zone akzeptieren (Name oder ID, leer = alle)"
+                },
+                {
+                    "type": "NumberSpinner",
+                    "name": "GeofenceMaxAge",
+                    "caption": "Meldungen verwerfen, wenn älter als (0 = aus)",
+                    "suffix": "s",
+                    "minimum": 0,
+                    "maximum": 86400
+                },
+                {
+                    "type": "NumberSpinner",
+                    "name": "GeofenceTimeoutMin",
+                    "caption": "'In der Nähe' automatisch zurücksetzen nach (0 = nie)",
+                    "suffix": "min",
+                    "minimum": 0,
+                    "maximum": 1440
+                },
+                {
+                    "type": "Label",
+                    "caption": "Die Variable 'Geofence: in der Nähe' kannst du in der Rufnummernliste als Bedingung wählen."
+                }
             ]
         },
         {
             "type": "ExpansionPanel",
             "caption": "Benachrichtigung",
             "items": [
-                { "type": "CheckBox", "name": "PushEnabled", "caption": "Push über die Symcon-App" },
-                { "type": "SelectInstance", "name": "PushVisuID", "caption": "Visualisierung (Kachel-Visualisierung oder WebFront)" },
-                { "type": "CheckBox", "name": "TelegramEnabled", "caption": "Telegram" },
-                { "type": "PasswordTextBox", "name": "TelegramToken", "caption": "Telegram Bot-Token" },
-                { "type": "ValidationTextBox", "name": "TelegramChatID", "caption": "Telegram Chat-ID" },
-                { "type": "CheckBox", "name": "PushoverEnabled", "caption": "Pushover" },
-                { "type": "PasswordTextBox", "name": "PushoverToken", "caption": "Pushover API-Token" },
-                { "type": "PasswordTextBox", "name": "PushoverUser", "caption": "Pushover User-Key" },
-                { "type": "Label", "caption": "Ereignisse:" },
-                { "type": "CheckBox", "name": "NotifyCallOpen", "caption": "Tor per Anruf geöffnet" },
-                { "type": "CheckBox", "name": "NotifyCallRejected", "caption": "Anruf abgelehnt" },
-                { "type": "CheckBox", "name": "NotifyRateLimit", "caption": "Rate-Limit erreicht, Anrufsteuerung gesperrt" },
-                { "type": "CheckBox", "name": "NotifyOpenTooLong", "caption": "Tor zu lange offen" },
-                { "type": "CheckBox", "name": "NotifyFault", "caption": "Störung (nicht geschlossen, keine Reaktion, Aktor nicht erreichbar)" },
-                { "type": "CheckBox", "name": "NotifyNight", "caption": "Tor nachts geöffnet" },
-                { "type": "CheckBox", "name": "NotifyExternal", "caption": "Bewegung ohne Modulbefehl (Handsender/Wandtaster)" },
-                { "type": "CheckBox", "name": "NotifyMovement", "caption": "Jede Endlage (Geschlossen, Offen, Lüftung)" }
+                {
+                    "type": "CheckBox",
+                    "name": "PushEnabled",
+                    "caption": "Push über die Symcon-App"
+                },
+                {
+                    "type": "SelectInstance",
+                    "name": "PushVisuID",
+                    "caption": "Visualisierung (Kachel-Visualisierung oder WebFront)"
+                },
+                {
+                    "type": "CheckBox",
+                    "name": "TelegramEnabled",
+                    "caption": "Telegram"
+                },
+                {
+                    "type": "PasswordTextBox",
+                    "name": "TelegramToken",
+                    "caption": "Telegram Bot-Token"
+                },
+                {
+                    "type": "ValidationTextBox",
+                    "name": "TelegramChatID",
+                    "caption": "Telegram Chat-ID"
+                },
+                {
+                    "type": "CheckBox",
+                    "name": "PushoverEnabled",
+                    "caption": "Pushover"
+                },
+                {
+                    "type": "PasswordTextBox",
+                    "name": "PushoverToken",
+                    "caption": "Pushover API-Token"
+                },
+                {
+                    "type": "PasswordTextBox",
+                    "name": "PushoverUser",
+                    "caption": "Pushover User-Key"
+                },
+                {
+                    "type": "Label",
+                    "caption": "Ereignisse:"
+                },
+                {
+                    "type": "CheckBox",
+                    "name": "NotifyCallOpen",
+                    "caption": "Tor per Anruf geöffnet"
+                },
+                {
+                    "type": "CheckBox",
+                    "name": "NotifyCallRejected",
+                    "caption": "Anruf abgelehnt"
+                },
+                {
+                    "type": "CheckBox",
+                    "name": "NotifyRateLimit",
+                    "caption": "Rate-Limit erreicht, Anrufsteuerung gesperrt"
+                },
+                {
+                    "type": "CheckBox",
+                    "name": "NotifyOpenTooLong",
+                    "caption": "Tor zu lange offen"
+                },
+                {
+                    "type": "CheckBox",
+                    "name": "NotifyFault",
+                    "caption": "Störung (nicht geschlossen, keine Reaktion, Aktor nicht erreichbar)"
+                },
+                {
+                    "type": "CheckBox",
+                    "name": "NotifyNight",
+                    "caption": "Tor nachts geöffnet"
+                },
+                {
+                    "type": "CheckBox",
+                    "name": "NotifyExternal",
+                    "caption": "Bewegung ohne Modulbefehl (Handsender/Wandtaster)"
+                },
+                {
+                    "type": "CheckBox",
+                    "name": "NotifyMovement",
+                    "caption": "Jede Endlage (Geschlossen, Offen, Lüftung)"
+                },
+                {
+                    "type": "CheckBox",
+                    "name": "NotifySecondFactor",
+                    "caption": "Sicherheit: Anruf durch Bedingung blockiert, Webhook-Fehlversuche"
+                },
+                {
+                    "type": "CheckBox",
+                    "name": "NotifyConnection",
+                    "caption": "Verbindung zur FRITZ!Box verloren / wiederhergestellt"
+                }
             ]
         }
     ],
     "actions": [
-        { "type": "Label", "caption": "Bedienen" },
+        {
+            "type": "Label",
+            "caption": "Bedienen"
+        },
         {
             "type": "RowLayout",
             "items": [
-                { "type": "Button", "caption": "Öffnen", "onClick": "GAR_Open($id);" },
-                { "type": "Button", "caption": "Schließen", "onClick": "GAR_Close($id);" },
-                { "type": "Button", "caption": "Stopp", "onClick": "GAR_Stop($id);" },
-                { "type": "Button", "caption": "Lüftung", "onClick": "GAR_Ventilate($id);" },
-                { "type": "Button", "caption": "Einzelimpuls", "onClick": "IPS_RequestAction($id, 'TestImpulse', 0);" }
+                {
+                    "type": "Button",
+                    "caption": "Öffnen",
+                    "onClick": "GAR_Open($id);"
+                },
+                {
+                    "type": "Button",
+                    "caption": "Schließen",
+                    "onClick": "GAR_Close($id);"
+                },
+                {
+                    "type": "Button",
+                    "caption": "Stopp",
+                    "onClick": "GAR_Stop($id);"
+                },
+                {
+                    "type": "Button",
+                    "caption": "Lüftung",
+                    "onClick": "GAR_Ventilate($id);"
+                },
+                {
+                    "type": "Button",
+                    "caption": "Einzelimpuls",
+                    "onClick": "IPS_RequestAction($id, 'TestImpulse', 0);"
+                }
             ]
         },
-        { "type": "Label", "caption": "Einlernen" },
+        {
+            "type": "Label",
+            "caption": "Einlernen"
+        },
         {
             "type": "RowLayout",
             "items": [
-                { "type": "Button", "caption": "Laufzeit Zu einlernen (Tor muss offen sein)", "onClick": "IPS_RequestAction($id, 'LearnClose', 0);" },
-                { "type": "Button", "caption": "Laufzeit Auf messen (Tor muss zu sein)", "onClick": "IPS_RequestAction($id, 'LearnOpenStart', 0);" },
-                { "type": "Button", "caption": "Endlage offen erreicht", "onClick": "IPS_RequestAction($id, 'LearnOpenStop', 0);" }
+                {
+                    "type": "Button",
+                    "caption": "Laufzeit Zu einlernen (Tor muss offen sein)",
+                    "onClick": "IPS_RequestAction($id, 'LearnClose', 0);"
+                },
+                {
+                    "type": "Button",
+                    "caption": "Laufzeit Auf messen (Tor muss zu sein)",
+                    "onClick": "IPS_RequestAction($id, 'LearnOpenStart', 0);"
+                },
+                {
+                    "type": "Button",
+                    "caption": "Endlage offen erreicht",
+                    "onClick": "IPS_RequestAction($id, 'LearnOpenStop', 0);"
+                }
             ]
         },
-        { "type": "Label", "caption": "Test und Korrektur" },
+        {
+            "type": "Label",
+            "caption": "Test und Korrektur"
+        },
         {
             "type": "RowLayout",
             "items": [
-                { "type": "ValidationTextBox", "name": "TestCaller", "caption": "Rufnummer für Testanruf" },
-                { "type": "Button", "caption": "Testanruf auswerten (öffnet wirklich!)", "onClick": "IPS_RequestAction($id, 'TestCall', $TestCaller);" }
+                {
+                    "type": "ValidationTextBox",
+                    "name": "TestCaller",
+                    "caption": "Rufnummer für Testanruf"
+                },
+                {
+                    "type": "Button",
+                    "caption": "Testanruf auswerten (öffnet wirklich!)",
+                    "onClick": "IPS_RequestAction($id, 'TestCall', $TestCaller);"
+                }
             ]
         },
         {
             "type": "RowLayout",
             "items": [
                 {
-                    "type": "Select", "name": "ManualState", "caption": "Status korrigieren",
+                    "type": "Select",
+                    "name": "ManualState",
+                    "caption": "Status korrigieren",
                     "options": [
-                        { "caption": "Offen", "value": 2 },
-                        { "caption": "Gestoppt nach Auf", "value": 4 },
-                        { "caption": "Lüftung", "value": 5 },
-                        { "caption": "Unbekannt", "value": 6 }
+                        {
+                            "caption": "Offen",
+                            "value": 2
+                        },
+                        {
+                            "caption": "Gestoppt nach Auf",
+                            "value": 4
+                        },
+                        {
+                            "caption": "Lüftung",
+                            "value": 5
+                        },
+                        {
+                            "caption": "Unbekannt",
+                            "value": 6
+                        }
                     ]
                 },
-                { "type": "Button", "caption": "Status setzen", "onClick": "IPS_RequestAction($id, 'SetState', $ManualState);" },
-                { "type": "Button", "caption": "Protokoll leeren", "onClick": "IPS_RequestAction($id, 'ClearLog', 0);" }
+                {
+                    "type": "Button",
+                    "caption": "Status setzen",
+                    "onClick": "IPS_RequestAction($id, 'SetState', $ManualState);"
+                },
+                {
+                    "type": "Button",
+                    "caption": "Protokoll leeren",
+                    "onClick": "IPS_RequestAction($id, 'ClearLog', 0);"
+                }
             ]
         }
     ],
     "status": [
-        { "code": 102, "icon": "active", "caption": "Modul aktiv" },
-        { "code": 201, "icon": "error", "caption": "Kein Schaltaktor ausgewählt" },
-        { "code": 202, "icon": "error", "caption": "Kein Kontaktsensor ausgewählt" }
+        {
+            "code": 102,
+            "icon": "active",
+            "caption": "Modul aktiv"
+        },
+        {
+            "code": 201,
+            "icon": "error",
+            "caption": "Kein Schaltaktor ausgewählt"
+        },
+        {
+            "code": 202,
+            "icon": "error",
+            "caption": "Kein Kontaktsensor ausgewählt"
+        }
     ]
 }
