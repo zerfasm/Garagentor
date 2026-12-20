@@ -2,7 +2,7 @@
 
 Steuert ein Garagentor über einen HomeMatic-Schaltaktor (Impuls auf den Schalteingang des Antriebs), führt den Torzustand nach, öffnet bei Anrufen freigegebener Rufnummern über den FRITZ!Box-Anrufmonitor und fährt eine Lüftungsposition über die Laufzeit an.
 
-Autor: Zerfasm · Version 1.2.1
+Autor: Zerfasm · Version 1.3.1
 
 Ausgelegt für: IP-Symcon 9, RaspberryMatic, HM-LC-Sw1-Pl-CT-R1, HomeMatic-Fensterkontakt, HM-PB-6-WM55. Mindestens IP-Symcon 7.1 (wegen der eigenen Kachel).
 
@@ -34,7 +34,7 @@ Mit dem Modul [Echo Remote](https://symcon.de/en/module-store/fonzo-ipsymconecho
 
 ## Kachel
 
-Das Modul bringt eine eigene Kachel für die Kachel-Visualisierung mit. Sie zeigt das Tor mit der geschätzten Position, den Status, den letzten Anruf und den Geofence-Status. Sie hat Buttons für Öffnen, Schließen, Stopp und Lüftung und einen Schalter für die Anrufsteuerung. Dafür in der Kachel-Visualisierung einfach die Garagentor-Instanz hinzufügen.
+Das Modul bringt eine eigene Kachel für die Kachel-Visualisierung mit. Sie zeigt das Tor mit der geschätzten Position, den Status, den letzten Anruf und den Geofence-Status. Sie hat Buttons für Öffnen, Schließen, Stopp und Lüftung und drei Schalter: *Anrufsteuerung*, *Anruf schließt* und *Alexa*. Die Schalter gibt es auch als Variablen, also auch für eigene Skripte und Automationen. Dafür in der Kachel-Visualisierung einfach die Garagentor-Instanz hinzufügen.
 
 ## Geofence als zusätzliche Bedingung (optional)
 
@@ -87,7 +87,7 @@ Wird das Tor per Handsender oder Wandtaster bewegt, erkennt das Modul das am Sen
 ## Sicherheit
 
 - Nur Anrufe auf die Garagen-Rufnummer zählen. Unterdrückte und unbekannte Nummern werden nie akzeptiert.
-- Ein Anruf **öffnet nur**, er schließt nie. Wenn der Status unbekannt ist oder eine Störung vorliegt, öffnet ein Anruf nicht.
+- Standardmäßig **öffnet ein Anruf nur**. Optional: Mit dem Schalter *Anruf darf schließen* (Kachel oder Variable) und der Spalte *Darf schließen* schließt ein Anruf das offene Tor (auch aus Lüftung oder Gestoppt), aber nur für die Nummern, bei denen das angehakt ist. Jede Schließung per Anruf wird gemeldet, die Lichtschranke sichert weiter ab. Wenn der Status unbekannt ist oder eine Störung vorliegt, passiert per Anruf nichts.
 - Zwischen zwei Öffnungen per Anruf liegen mindestens 60 s. Nach 5 Öffnungen pro Stunde wird die Anrufsteuerung gesperrt und du bekommst eine Meldung. Beide Werte sind einstellbar.
 - Die Variable *Anrufsteuerung aktiv* sperrt alle Anrufe, z. B. im Urlaub.
 - Hinweis: Rufnummern lassen sich fälschen. Halte die Garagen-Rufnummer geheim, lass dir jede Öffnung melden und nutze bei Bedarf den Geofence als zweiten Faktor.

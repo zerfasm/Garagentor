@@ -16,6 +16,7 @@
     .gar-call { border-radius: 12px; padding: 4px 10px; }
     .gar-call.on { border-color: var(--gar-accent); color: var(--gar-accent); }
     .gar-warn { color: #e04040; }
+    .gar-switches { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
 </style>
 <div class="gar">
     <div class="gar-top">
@@ -45,15 +46,26 @@
     </div>
     <div class="gar-row">
         <span id="gar-nearby" class="gar-sub"></span>
-        <button class="gar-btn gar-call" id="gar-call" onclick="garToggleCall()">Anruf: –</button>
+    </div>
+    <div class="gar-switches">
+        <button class="gar-btn gar-call" id="gar-call" onclick="garToggle('CallControl')">Anrufsteuerung: –</button>
+        <button class="gar-btn gar-call" id="gar-callclose" onclick="garToggle('CallCloseActive')">Anruf schließt: –</button>
+        <button class="gar-btn gar-call" id="gar-alexa" onclick="garToggle('AlexaActive')">Alexa: –</button>
     </div>
 </div>
 <script>
-    var garCallActive = false;
+    var garSwitch = { CallControl: false, CallCloseActive: false, AlexaActive: false };
     var garColors = ['#2ea043', '#e3a008', '#e04040', '#e3a008', '#f07020', '#3399ff', '#888888', '#e04040'];
 
-    function garToggleCall() {
-        requestAction('CallControl', !garCallActive);
+    function garToggle(ident) {
+        requestAction(ident, !garSwitch[ident]);
+    }
+
+    function garSetSwitch(ident, elementId, label, value) {
+        garSwitch[ident] = !!value;
+        var b = document.getElementById(elementId);
+        b.textContent = label + ': ' + (value ? 'an' : 'aus');
+        b.className = 'gar-btn gar-call' + (value ? ' on' : '');
     }
 
     function handleMessage(data) {
@@ -77,10 +89,13 @@
             document.getElementById('gar-caller').textContent = d.lastCaller ? ('Anruf: ' + d.lastCaller) : '';
         }
         if (d.call !== undefined) {
-            garCallActive = !!d.call;
-            var b = document.getElementById('gar-call');
-            b.textContent = 'Anrufsteuerung: ' + (garCallActive ? 'an' : 'aus');
-            b.className = 'gar-btn gar-call' + (garCallActive ? ' on' : '');
+            garSetSwitch('CallControl', 'gar-call', 'Anrufsteuerung', d.call);
+        }
+        if (d.callClose !== undefined) {
+            garSetSwitch('CallCloseActive', 'gar-callclose', 'Anruf schließt', d.callClose);
+        }
+        if (d.alexa !== undefined) {
+            garSetSwitch('AlexaActive', 'gar-alexa', 'Alexa', d.alexa);
         }
         if (d.contact !== undefined) {
             document.getElementById('gar-contact').textContent = 'Kontakt: ' + (d.contact ? 'zu' : 'nicht zu');

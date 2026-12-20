@@ -250,6 +250,15 @@
                             }
                         },
                         {
+                            "caption": "Darf schließen",
+                            "name": "MayClose",
+                            "width": "120px",
+                            "add": false,
+                            "edit": {
+                                "type": "CheckBox"
+                            }
+                        },
+                        {
                             "caption": "Bedingung (z. B. Geofence)",
                             "name": "ConditionID",
                             "width": "auto",
@@ -274,6 +283,10 @@
                     "caption": "Max. Öffnungen pro Stunde (danach Sperre, 0 = aus)",
                     "minimum": 0,
                     "maximum": 100
+                },
+                {
+                    "type": "Label",
+                    "caption": "Schließen per Anruf schaltest du über die Variable bzw. den Kachel-Schalter 'Anruf darf schließen' ein und aus (gilt nur für Nummern mit 'Darf schließen')."
                 }
             ]
         },
@@ -425,9 +438,8 @@
             "caption": "Alexa-Ansagen",
             "items": [
                 {
-                    "type": "CheckBox",
-                    "name": "AlexaEnabled",
-                    "caption": "Alexa-Ansagen aktivieren (benötigt das Modul Echo Remote)"
+                    "type": "Label",
+                    "caption": "Alexa-Ansagen schaltest du über die Variable bzw. den Kachel-Schalter 'Alexa-Ansagen aktiv' ein und aus. Benötigt das Modul Echo Remote."
                 },
                 {
                     "type": "List",

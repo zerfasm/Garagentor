@@ -93,6 +93,7 @@ class Garagentor extends IPSModule
         $this->RegisterPropertyString('Whitelist', '[]');
         $this->RegisterPropertyInteger('CallMinInterval', 60);
         $this->RegisterPropertyInteger('CallMaxPerHour', 5);
+        $this->RegisterPropertyBoolean('CallMayClose', false);
 
         // Taster
         $this->RegisterPropertyString('Buttons', '[]');
@@ -197,6 +198,19 @@ class Garagentor extends IPSModule
         $this->RegisterVariableBoolean('StateSafe', 'Status verlässlich', '', 40);
         $this->RegisterVariableBoolean('CallControl', 'Anrufsteuerung aktiv', '~Switch', 50);
         $this->EnableAction('CallControl');
+        // Schalter für Kachel/Visualisierung; beim ersten Anlegen aus der alten Formular-Einstellung übernehmen
+        $newAlexa = @$this->GetIDForIdent('AlexaActive') === false;
+        $newClose = @$this->GetIDForIdent('CallCloseActive') === false;
+        $this->RegisterVariableBoolean('AlexaActive', 'Alexa-Ansagen aktiv', '~Switch', 51);
+        $this->EnableAction('AlexaActive');
+        $this->RegisterVariableBoolean('CallCloseActive', 'Anruf darf schließen', '~Switch', 52);
+        $this->EnableAction('CallCloseActive');
+        if ($newAlexa) {
+            $this->SetValue('AlexaActive', $this->ReadPropertyBoolean('AlexaEnabled'));
+        }
+        if ($newClose) {
+            $this->SetValue('CallCloseActive', $this->ReadPropertyBoolean('CallMayClose'));
+        }
         $this->RegisterVariableBoolean('Nearby', 'Geofence: in der Nähe', '~Presence', 55);
         $this->RegisterVariableString('LastCaller', 'Letzter Anrufer', '', 60);
         $this->RegisterVariableString('EventLog', 'Ereignisprotokoll', '~HTMLBox', 70);
@@ -336,6 +350,15 @@ class Garagentor extends IPSModule
             case 'CallControl':
                 $this->SetValue('CallControl', (bool) $Value);
                 $this->addLog('Visualisierung', 'Anrufsteuerung ' . ($Value ? 'aktiviert' : 'gesperrt'));
+                $this->updateTile();
+                break;
+            case 'AlexaActive':
+            case 'CallCloseActive':
+                $this->SetValue($Ident, (bool) $Value);
+                $this->addLog('Visualisierung', ($Ident === 'AlexaActive' ? 'Alexa-Ansagen ' : 'Schließen per Anruf ') . ($Value ? 'eingeschaltet' : 'ausgeschaltet'));
+                if ($Ident === 'AlexaActive' && !$Value) {
+                    $this->SetTimerInterval('AlexaTimer', 0);
+                }
                 $this->updateTile();
                 break;
             case 'SendNotification':
@@ -561,6 +584,16 @@ class Garagentor extends IPSModule
         }
 
         $state = $this->state();
+        // Optional: Anruf darf auch schließen (global eingeschaltet UND für diese Nummer erlaubt)
+        $mayClose = (bool) $this->GetValue('CallCloseActive') && !empty($entry['MayClose']);
+        if ($mayClose && in_array($state, [self::ST_OPEN, self::ST_VENT, self::ST_STOPPED], true)) {
+            $history[] = $now;
+            $this->WriteAttributeString('CallHistory', json_encode($history));
+            $this->setLastCaller($label, 'geschlossen');
+            $this->runCommand(self::CMD_CLOSE, 'Anruf ' . $label);
+            $this->notify('Garage wird geschlossen', 'Tor per Anruf von ' . $label . ' geschlossen (aus ' . self::STATE_NAMES[$state] . ').', 'NotifyCallOpen', 1);
+            return;
+        }
         if ($state === self::ST_OPEN || $state === self::ST_OPENING) {
             $this->setLastCaller($label, 'Tor bereits offen');
             $this->addLog('Anruf', $label . ': Tor ist bereits offen');
@@ -1520,6 +1553,8 @@ class Garagentor extends IPSModule
             'position'   => (int) round($this->currentPosition()),
             'safe'       => (bool) $this->GetValue('StateSafe'),
             'call'       => (bool) $this->GetValue('CallControl'),
+            'alexa'      => (bool) $this->GetValue('AlexaActive'),
+            'callClose'  => (bool) $this->GetValue('CallCloseActive'),
             'lastCaller' => (string) $this->GetValue('LastCaller'),
             'nearby'     => $this->ReadPropertyBoolean('GeofenceEnabled') ? (bool) $this->GetValue('Nearby') : null,
             'contact'    => $this->sensorClosed(),
@@ -1723,7 +1758,7 @@ class Garagentor extends IPSModule
 
     private function alexaOnState(int $state): void
     {
-        if (!$this->ReadPropertyBoolean('AlexaEnabled')) {
+        if (!$this->GetValue('AlexaActive')) {
             return;
         }
         switch ($state) {
