@@ -174,6 +174,7 @@ class Garagentor extends IPSModule
         $this->RegisterAttributeFloat('OpenSince', 0.0);
         $this->RegisterAttributeInteger('OpenNotifyCount', 0);
         $this->RegisterAttributeFloat('OpenNotifyLast', 0.0);
+        $this->RegisterAttributeBoolean('AlexaRepeatMigrated', false);
 
         // Timer (rufen RequestAction mit dem Timernamen auf)
         foreach (['SequenceTimer', 'MotionTimer', 'ConfirmTimer', 'PositionTimer', 'OpenTooLongTimer', 'ImpulseOffTimer', 'ReconnectTimer', 'NearbyTimer', 'PersistTimer', 'AlexaTimer', 'SafetyTimer'] as $timer) {
@@ -268,6 +269,11 @@ class Garagentor extends IPSModule
 
         if ($this->ReadPropertyBoolean('GeofenceEnabled')) {
             $this->registerHook($this->hookPath());
+        }
+
+        // Einmalig: frühere Alexa-Wiederholzeiten in die Überwachung übernehmen
+        if (!$this->ReadAttributeBoolean('AlexaRepeatMigrated')) {
+            $this->SetTimerInterval('PersistTimer', 1000);
         }
 
         // Nach dem Speichern gelernter Laufzeiten den Torzustand nicht neu ermitteln
@@ -1250,6 +1256,9 @@ class Garagentor extends IPSModule
         $this->WriteAttributeFloat('OpenNotifyLast', microtime(true));
         $this->addLog('Modul', 'Tor seit ' . $minutes . ' Minuten nicht geschlossen' . ($count > 1 ? ' (Erinnerung ' . ($count - 1) . ')' : ''));
         $this->notify('Garage noch offen', 'Das Garagentor ist seit ' . $minutes . ' Minuten nicht geschlossen (' . self::STATE_NAMES[$this->state()] . ').', 'NotifyOpenTooLong');
+        if ($this->GetValue('AlexaActive') && ($this->state() !== self::ST_VENT || $this->ReadPropertyBoolean('AlexaRepeatVent'))) {
+            $this->alexaAnnounce($this->alexaText('AlexaTextRepeat'));
+        }
 
         // Erinnerungen: nach der ersten Meldung bis zu N weitere im Abstand von X Minuten
         $repeatMin = $this->ReadPropertyInteger('OpenTooLongRepeatMin');
@@ -1306,8 +1315,25 @@ class Garagentor extends IPSModule
     {
         $this->SetTimerInterval('PersistTimer', 0);
         $changed = false;
+        $learned = false;
+        if (!$this->ReadAttributeBoolean('AlexaRepeatMigrated')) {
+            $this->WriteAttributeBoolean('AlexaRepeatMigrated', true);
+            $aMin = $this->ReadPropertyInteger('AlexaRepeatMin');
+            $aCount = $this->ReadPropertyInteger('AlexaRepeatCount');
+            $customised = ($aMin !== 10 || $aCount !== 3);
+            $untouched = $this->ReadPropertyInteger('OpenTooLongRepeatMin') === 15 && $this->ReadPropertyInteger('OpenTooLongRepeatCount') === 3;
+            if ($customised && $untouched) {
+                IPS_SetProperty($this->InstanceID, 'OpenTooLongRepeatMin', $aMin);
+                IPS_SetProperty($this->InstanceID, 'OpenTooLongRepeatCount', $aCount);
+                $changed = true;
+                $this->addLog('Modul', 'Alexa-Wiederholung (' . $aMin . ' min, ' . $aCount . 'x) in die Überwachung übernommen');
+            }
+        }
         foreach (['LearnedOpen' => 'RuntimeOpen', 'LearnedClose' => 'RuntimeClose', 'LearnedLead' => 'SensorLeadMs'] as $attribute => $property) {
             $ms = $this->ReadAttributeInteger($attribute);
+            if ($ms > 0) {
+                $learned = true;
+            }
             if ($ms > 0 && $ms !== $this->ReadPropertyInteger($property)) {
                 IPS_SetProperty($this->InstanceID, $property, $ms);
                 $changed = true;
@@ -1322,7 +1348,9 @@ class Garagentor extends IPSModule
                 $this->WriteAttributeInteger($attribute, 0);
             }
         }
-        $this->addLog('Einlernen', 'Laufzeiten gespeichert: ' . $this->learnedInfo());
+        if ($learned) {
+            $this->addLog('Einlernen', 'Laufzeiten gespeichert: ' . $this->learnedInfo());
+        }
         $this->UpdateFormField('LearnedInfo', 'caption', $this->learnedInfo());
     }
 
@@ -1810,11 +1838,8 @@ class Garagentor extends IPSModule
                 return;
             case self::ST_OPEN:
             case self::ST_VENT:
+                // Erinnerungen kommen über die Überwachung "Tor zu lange offen"
                 $this->alexaAnnounce($this->alexaText($state === self::ST_OPEN ? 'AlexaTextOpen' : 'AlexaTextVent'));
-                $repeat = $state === self::ST_OPEN || $this->ReadPropertyBoolean('AlexaRepeatVent');
-                $this->WriteAttributeInteger('AlexaRepeats', 0);
-                $minutes = $this->ReadPropertyInteger('AlexaRepeatMin');
-                $this->SetTimerInterval('AlexaTimer', ($repeat && $minutes > 0 && $this->ReadPropertyInteger('AlexaRepeatCount') > 0) ? $minutes * 60000 : 0);
                 return;
             case self::ST_CLOSING:
                 $this->SetTimerInterval('AlexaTimer', 0);

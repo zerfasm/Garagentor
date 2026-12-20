@@ -2,7 +2,7 @@
 
 Steuert ein Garagentor über einen HomeMatic-Schaltaktor (Impuls auf den Schalteingang des Antriebs), führt den Torzustand nach, öffnet bei Anrufen freigegebener Rufnummern über den FRITZ!Box-Anrufmonitor und fährt eine Lüftungsposition über die Laufzeit an.
 
-Autor: Zerfasm · Version 1.3.2
+Autor: Zerfasm · Version 1.3.3
 
 Ausgelegt für: IP-Symcon 9, RaspberryMatic, HM-LC-Sw1-Pl-CT-R1, HomeMatic-Fensterkontakt, HM-PB-6-WM55. Mindestens IP-Symcon 7.1 (wegen der eigenen Kachel).
 
@@ -30,7 +30,7 @@ Danach: *Objekt hinzufügen > Instanz > Garagentor*. Symcon legt dabei automatis
 
 ## Alexa-Ansagen
 
-Mit dem Modul [Echo Remote](https://symcon.de/en/module-store/fonzo-ipsymconechoremote) sagt Alexa an, wenn das Tor *Geschlossen*, *Offen* oder in *Lüftung* ist. Die Texte für jede Position stellst du selbst ein. Ein leerer Text bedeutet keine Ansage. Bleibt das Tor offen, wiederholt Alexa eine eigene Ansage alle X Minuten, höchstens N-mal. Platzhalter: `{minuten}` (Minuten seit dem Öffnen) und `{status}`. Wahlweise als Sprachausgabe oder als Durchsage mit Gong, auf mehreren Echos, mit optionaler Ruhezeit. Zusätzlich kann ein eigenes Skript ausgeführt werden, das den Text in `$_IPS['TEXT']` bekommt.
+Mit dem Modul [Echo Remote](https://symcon.de/en/module-store/fonzo-ipsymconechoremote) sagt Alexa an, wenn das Tor *Geschlossen*, *Offen* oder in *Lüftung* ist. Die Texte für jede Position stellst du selbst ein. Ein leerer Text bedeutet keine Ansage. Bleibt das Tor offen, spricht Alexa die Erinnerungsansage zu denselben Zeiten wie die Meldung „Tor zu lange offen“ (eingestellt unter *Überwachung*). Platzhalter: `{minuten}` (Minuten seit dem Öffnen) und `{status}`. Wahlweise als Sprachausgabe oder als Durchsage mit Gong, auf mehreren Echos, mit optionaler Ruhezeit. Zusätzlich kann ein eigenes Skript ausgeführt werden, das den Text in `$_IPS['TEXT']` bekommt.
 
 ## Kachel
 
@@ -58,7 +58,7 @@ So ist der Webhook abgesichert:
 
 ## Meldung „Tor zu lange offen“
 
-Steht das Tor länger als die eingestellte Zeit offen (Lüftung zählt mit), kommt eine Meldung über alle aktiven Kanäle (Symcon-App, Telegram, Pushover). Danach erinnert das Modul im eingestellten Abstand bis zur eingestellten Anzahl, solange das Tor nicht zu ist. Nach einem Neustart von Symcon läuft die Überwachung dort weiter, wo sie war. Eine bereits fällige Meldung kommt dann nach wenigen Sekunden.
+Steht das Tor länger als die eingestellte Zeit offen (Lüftung zählt mit), kommt eine Meldung über alle aktiven Kanäle (Symcon-App, Telegram, Pushover und Alexa). Danach erinnert das Modul im eingestellten Abstand bis zur eingestellten Anzahl, solange das Tor nicht zu ist. Nach einem Neustart von Symcon läuft die Überwachung dort weiter, wo sie war. Eine bereits fällige Meldung kommt dann nach wenigen Sekunden.
 
 ## Überwachung der FRITZ!Box-Verbindung
 

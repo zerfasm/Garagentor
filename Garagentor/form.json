@@ -382,6 +382,10 @@
                     "maximum": 100
                 },
                 {
+                    "type": "Label",
+                    "caption": "Meldung und Erinnerungen gehen an alle aktiven Kanäle: Symcon-App, Telegram, Pushover und Alexa."
+                },
+                {
                     "type": "ValidationTextBox",
                     "name": "NightFrom",
                     "caption": "Nachtzeit von (HH:MM)"
@@ -520,28 +524,13 @@
                 {
                     "type": "ValidationTextBox",
                     "name": "AlexaTextRepeat",
-                    "caption": "Wiederholte Ansage, solange das Tor offen ist",
+                    "caption": "Erinnerungsansage (Zeiten unter 'Überwachung')",
                     "width": "600px"
-                },
-                {
-                    "type": "NumberSpinner",
-                    "name": "AlexaRepeatMin",
-                    "caption": "Wiederholen alle",
-                    "suffix": "min",
-                    "minimum": 0,
-                    "maximum": 1440
-                },
-                {
-                    "type": "NumberSpinner",
-                    "name": "AlexaRepeatCount",
-                    "caption": "Anzahl Wiederholungen (0 = keine)",
-                    "minimum": 0,
-                    "maximum": 100
                 },
                 {
                     "type": "CheckBox",
                     "name": "AlexaRepeatVent",
-                    "caption": "Auch in Lüftungsposition wiederholen"
+                    "caption": "Erinnerungsansage auch in Lüftungsposition"
                 },
                 {
                     "type": "ValidationTextBox",
