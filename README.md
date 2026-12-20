@@ -2,7 +2,7 @@
 
 Steuert ein Garagentor über einen HomeMatic-Schaltaktor (Impuls auf den Schalteingang des Antriebs), führt den Torzustand nach, öffnet bei Anrufen freigegebener Rufnummern über den FRITZ!Box-Anrufmonitor und fährt eine Lüftungsposition über die Laufzeit an.
 
-Autor: Zerfasm · Version 1.6.0
+Autor: Zerfasm · Version 1.6.1
 
 Ausgelegt für: IP-Symcon 9, RaspberryMatic, HM-LC-Sw1-Pl-CT-R1, HomeMatic-Fensterkontakt, HM-PB-6-WM55. Mindestens IP-Symcon 7.1 (wegen der eigenen Kachel).
 
@@ -132,6 +132,8 @@ Der Kontakt ist eine zusätzliche Sicherheit:
 | Schließen | Unbekannt / Störung | Referenzfahrt: bis zu 4 Impulse, bis der Sensor „zu“ meldet |
 
 Wird das Tor per Handsender oder Wandtaster bewegt, erkennt das Modul das am Sensor (Öffnen aus „zu“ und Schließen bis „zu“). Bewegungen, die den Sensor nicht berühren, kann es nicht sehen. Dann den Status unten im Formular korrigieren oder das Tor einmal schließen.
+
+Hinweis zur Lüftung: Liegt die Lüftungsposition so tief, dass der Kontakt noch „zu“ meldet, merkt sich das Modul das. Ein Neustart, „Übernehmen“ im Formular oder ein Neuverbinden der FRITZ!Box setzt den Status dann nicht mehr fälschlich auf „Geschlossen“. Ändert sich der Status beim Neustart wegen des Kontakts, steht das im Ereignisprotokoll.
 
 ## Sicherheit
 

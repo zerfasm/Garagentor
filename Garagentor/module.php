@@ -209,6 +209,8 @@ class Garagentor extends IPSModule
         $this->RegisterAttributeFloat('PlanVentStart', 0.0);
         $this->RegisterAttributeBoolean('VentByAuto', false);
         $this->RegisterAttributeBoolean('VentCloseWarned', false);
+        // Kontaktstand beim Erreichen einer Halteposition (Lüftung kann noch im "zu"-Bereich des Kontakts liegen)
+        $this->RegisterAttributeBoolean('StandContact', false);
         $this->RegisterAttributeFloat('LastAutoVentEnd', 0.0);
 
         // Timer (rufen RequestAction mit dem Timernamen auf)
@@ -1054,6 +1056,9 @@ class Garagentor extends IPSModule
 
         $this->WriteAttributeFloat('PositionStart', $position);
         $this->WriteAttributeFloat('MotionStart', $now);
+        if (in_array($newState, [self::ST_VENT, self::ST_STOPPED, self::ST_OPEN], true)) {
+            $this->WriteAttributeBoolean('StandContact', $this->sensorClosed());
+        }
         $this->WriteAttributeInteger('Direction', $newDir);
         $this->SetValue('Status', $newState);
         $this->SetValue('Position', (int) round($position));
@@ -1140,6 +1145,16 @@ class Garagentor extends IPSModule
         $state = $this->state();
 
         if ($this->sensorClosed()) {
+            if (in_array($state, [self::ST_VENT, self::ST_STOPPED, self::ST_OPEN], true) && $this->ReadAttributeBoolean('StandContact')) {
+                // Kontakt meldete schon beim Anhalten "zu" (z. B. niedrige Lüftung): Position bleibt
+                $this->SetTimerInterval('MotionTimer', 0);
+                $this->SetTimerInterval('PositionTimer', 0);
+                $this->SetValue('Position', (int) round($this->currentPosition()));
+                return;
+            }
+            if ($state !== self::ST_CLOSED) {
+                $this->addLog('Modul', 'Status ' . (self::STATE_NAMES[$state] ?? '?') . ' -> Geschlossen (Kontakt meldet zu)');
+            }
             $this->applyState(self::ST_CLOSED, -1);
             return;
         }
@@ -1195,6 +1210,7 @@ class Garagentor extends IPSModule
         }
 
         // Kontakt meldet "nicht zu"
+        $this->WriteAttributeBoolean('StandContact', false);
         $external = (microtime(true) - $this->ReadAttributeFloat('LastImpulse')) * 1000 > $this->ReadPropertyInteger('ConfirmMs');
         if ($state === self::ST_CLOSING && $this->ReadAttributeString('LearnMode') === '') {
             // Tor ist beim Schließen wieder aufgefahren (Lichtschranke, Hindernis)
