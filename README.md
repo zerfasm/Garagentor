@@ -2,7 +2,7 @@
 
 Steuert ein Garagentor über einen HomeMatic-Schaltaktor (Impuls auf den Schalteingang des Antriebs), führt den Torzustand nach, öffnet bei Anrufen freigegebener Rufnummern über den FRITZ!Box-Anrufmonitor und fährt eine Lüftungsposition über die Laufzeit an.
 
-Autor: Zerfasm · Version 1.3.4
+Autor: Zerfasm · Version 1.3.5
 
 Ausgelegt für: IP-Symcon 9, RaspberryMatic, HM-LC-Sw1-Pl-CT-R1, HomeMatic-Fensterkontakt, HM-PB-6-WM55. Mindestens IP-Symcon 7.1 (wegen der eigenen Kachel).
 

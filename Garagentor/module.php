@@ -931,6 +931,7 @@ class Garagentor extends IPSModule
         $this->WriteAttributeFloat('LastImpulse', microtime(true));
         [$newState, $newDir] = $this->predict($this->state(), $this->ReadAttributeInteger('Direction'));
         $this->SendDebug('Impuls', self::STATE_NAMES[$this->state()] . ' -> ' . self::STATE_NAMES[$newState], 0);
+        $this->addLog('Aktor', 'Impuls gesendet (' . self::STATE_NAMES[$this->state()] . ' -> ' . self::STATE_NAMES[$newState] . ')');
         $this->applyState($newState, $newDir);
         return true;
     }
