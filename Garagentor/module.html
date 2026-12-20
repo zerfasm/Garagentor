@@ -33,6 +33,7 @@
         <div class="gar-info">
             <div class="gar-status" id="gar-status">–</div>
             <div class="gar-sub" id="gar-position"></div>
+            <div class="gar-sub" id="gar-contact"></div>
             <div class="gar-sub" id="gar-caller"></div>
         </div>
     </div>
@@ -80,6 +81,9 @@
             var b = document.getElementById('gar-call');
             b.textContent = 'Anrufsteuerung: ' + (garCallActive ? 'an' : 'aus');
             b.className = 'gar-btn gar-call' + (garCallActive ? ' on' : '');
+        }
+        if (d.contact !== undefined) {
+            document.getElementById('gar-contact').textContent = 'Kontakt: ' + (d.contact ? 'zu' : 'nicht zu');
         }
         if (d.nearby !== undefined) {
             document.getElementById('gar-nearby').textContent = (d.nearby === null) ? '' : ('Geofence: ' + (d.nearby ? 'in der Nähe' : 'weg'));

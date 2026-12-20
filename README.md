@@ -2,7 +2,7 @@
 
 Steuert ein Garagentor über einen HomeMatic-Schaltaktor (Impuls auf den Schalteingang des Antriebs), führt den Torzustand nach, öffnet bei Anrufen freigegebener Rufnummern über den FRITZ!Box-Anrufmonitor und fährt eine Lüftungsposition über die Laufzeit an.
 
-Autor: Zerfasm · Version 1.1.6
+Autor: Zerfasm · Version 1.2.1
 
 Ausgelegt für: IP-Symcon 9, RaspberryMatic, HM-LC-Sw1-Pl-CT-R1, HomeMatic-Fensterkontakt, HM-PB-6-WM55. Mindestens IP-Symcon 7.1 (wegen der eigenen Kachel).
 
@@ -21,12 +21,16 @@ Danach: *Objekt hinzufügen > Instanz > Garagentor*. Symcon legt dabei automatis
 3. **Anruf:** IP-Adresse der FRITZ!Box eintragen. Dann die Garagen-Rufnummer eintragen und die freigegebenen Rufnummern in die Liste aufnehmen. Format egal: `+49 171 …`, `0049171…` und `0171…` gelten als gleich.
 4. **Taster:** Für jede Taste des HM-PB-6-WM55 die Variable `PRESS_SHORT` oder `PRESS_LONG` des Kanals wählen und eine Aktion zuordnen. Vorschlag: Taste 1 Öffnen, Taste 2 Schließen, Taste 3 Lüftung, jeweils `PRESS_LONG` = Stopp.
 5. **Laufzeiten einlernen** (unten im Formular):
-   - Tor ganz öffnen, dann *Laufzeit Zu messen*. Das Tor schließt. Sobald es ganz zu ist, *Endlage erreicht* klicken. Der Kontakt meldet „zu“ schon kurz vor der echten Endlage, deshalb stoppt nur der Button die Messung.
+   - Tor ganz öffnen, dann *Laufzeit Zu messen*. Das Tor schließt. Sobald es ganz zu ist, *Endlage erreicht* klicken. Der Kontakt meldet „zu“ schon kurz vor der echten Endlage, deshalb stoppt nur der Button die Messung. Dabei misst das Modul auch den *Nachlauf*, also wie lange das Tor nach „Kontakt zu“ noch fährt.
    - Tor schließen, dann *Laufzeit Auf messen*. Sobald das Tor ganz offen steht, *Endlage erreicht* klicken.
    - Die gemessene Zeit gilt sofort und steht danach im Feld *Laufzeit Auf* bzw. *Laufzeit Zu*. Du kannst sie dort auch von Hand anpassen.
 6. **Lüftung:** *Fahrzeit bis Lüftungsposition* einstellen (z. B. 3000 ms) und mit dem Button *Lüftung* testen. Die Zeit muss so lang sein, dass der Fensterkontakt sicher „nicht zu“ meldet.
 7. **Aktor-Prüfung (optional):** Unter *Geräte* die Variable `UNREACH` des Aktors wählen (Wartungskanal 0 des Geräts). Ist eine Duty-Cycle-Variable vorhanden, zum Beispiel eine Systemvariable der RaspberryMatic, kann auch sie gewählt werden. Ist der Aktor nicht erreichbar oder der Duty Cycle zu hoch, sendet das Modul keinen Impuls und meldet das sofort.
 8. **Benachrichtigung:** Die gewünschten Kanäle einschalten (Symcon-App über die Kachel-Visualisierung, Telegram, Pushover) und unter *Ereignisse* festlegen, wofür eine Nachricht kommen soll.
+
+## Alexa-Ansagen
+
+Mit dem Modul [Echo Remote](https://symcon.de/en/module-store/fonzo-ipsymconechoremote) sagt Alexa an, wenn das Tor *Geschlossen*, *Offen* oder in *Lüftung* ist. Die Texte für jede Position stellst du selbst ein. Ein leerer Text bedeutet keine Ansage. Bleibt das Tor offen, wiederholt Alexa eine eigene Ansage alle X Minuten, höchstens N-mal. Platzhalter: `{minuten}` (Minuten seit dem Öffnen) und `{status}`. Wahlweise als Sprachausgabe oder als Durchsage mit Gong, auf mehreren Echos, mit optionaler Ruhezeit. Zusätzlich kann ein eigenes Skript ausgeführt werden, das den Text in `$_IPS['TEXT']` bekommt.
 
 ## Kachel
 
@@ -60,7 +64,13 @@ Benachrichtigungen (Symcon-App, Telegram, Pushover) werden im Hintergrund versch
 
 ## Wie das Modul den Torzustand kennt
 
-Der Aktor gibt nur Impulse, deshalb führt das Modul einen Zustandsautomaten: Geschlossen, Öffnet, Offen, Schließt, Gestoppt, Lüftung, Unbekannt, Störung. Es merkt sich die letzte Fahrtrichtung und berechnet daraus, wie viele Impulse ein Befehl braucht (Impulsfolge Auf-Stopp-Zu-Stopp). Der Fensterkontakt setzt den Zustand bei „zu“ immer sicher auf *Geschlossen*.
+Die Position wird **nur über die Laufzeit** bestimmt. Der Aktor gibt nur Impulse, deshalb führt das Modul einen Zustandsautomaten: Geschlossen, Öffnet, Offen, Schließt, Gestoppt, Lüftung, Unbekannt, Störung. Es merkt sich die letzte Fahrtrichtung und berechnet daraus, wie viele Impulse ein Befehl braucht (Impulsfolge Auf-Stopp-Zu-Stopp). *Geschlossen* und *Offen* sind erreicht, wenn die Laufzeit abgelaufen ist.
+
+Der Kontakt ist eine zusätzliche Sicherheit:
+- Meldet er nach Ablauf der Laufzeit Zu (plus Toleranz) nicht „zu“, gibt es eine Störung mit Meldung.
+- Meldet er beim Schließen erst „zu“ und dann wieder „nicht zu“, ist das Tor wieder aufgefahren (Lichtschranke oder Hindernis). Das Modul setzt den Status auf *Öffnet* und meldet das.
+- Bedienung von außen (Handsender, Wandtaster) erkennt er am Öffnen aus „zu“ und am Schließen bis „zu“. Danach läuft die restliche Fahrt wieder über die Laufzeit bzw. den gelernten Nachlauf.
+- Bei unbekanntem Status dient er als Referenz: Das Modul gibt Impulse, bis der Kontakt „zu“ meldet, und rechnet dann den Nachlauf bis zur Endlage.
 
 | Befehl | Aus Zustand | Impulse |
 | --- | --- | --- |

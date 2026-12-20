@@ -113,7 +113,7 @@
                 {
                     "type": "NumberSpinner",
                     "name": "ToleranceMs",
-                    "caption": "Toleranz bis Störung beim Schließen",
+                    "caption": "Sicherheit: Kontakt muss nach Ablauf der Laufzeit Zu spätestens \"zu\" melden innerhalb",
                     "suffix": "ms",
                     "minimum": 0,
                     "maximum": 60000
@@ -127,8 +127,16 @@
                     "maximum": 60000
                 },
                 {
+                    "type": "NumberSpinner",
+                    "name": "SensorLeadMs",
+                    "caption": "Nachlauf nach Kontakt 'zu' bis Endlage (wird beim Einlernen gemessen)",
+                    "suffix": "ms",
+                    "minimum": 0,
+                    "maximum": 30000
+                },
+                {
                     "type": "Label",
-                    "caption": "Laufzeiten einlernen: Buttons unten unter 'Einlernen'."
+                    "caption": "Die Position wird nur über die Laufzeit bestimmt. Der Kontakt dient als zusätzliche Sicherheit. Einlernen: Buttons unten."
                 }
             ]
         },
@@ -409,6 +417,119 @@
                 {
                     "type": "Label",
                     "caption": "Die Variable 'Geofence: in der Nähe' kannst du in der Rufnummernliste als Bedingung wählen."
+                }
+            ]
+        },
+        {
+            "type": "ExpansionPanel",
+            "caption": "Alexa-Ansagen",
+            "items": [
+                {
+                    "type": "CheckBox",
+                    "name": "AlexaEnabled",
+                    "caption": "Alexa-Ansagen aktivieren (benötigt das Modul Echo Remote)"
+                },
+                {
+                    "type": "List",
+                    "name": "AlexaDevices",
+                    "caption": "Echo-Geräte",
+                    "rowCount": 4,
+                    "add": true,
+                    "delete": true,
+                    "columns": [
+                        {
+                            "caption": "Echo-Remote-Instanz",
+                            "name": "InstanceID",
+                            "width": "auto",
+                            "add": 0,
+                            "edit": {
+                                "type": "SelectInstance"
+                            }
+                        }
+                    ]
+                },
+                {
+                    "type": "Select",
+                    "name": "AlexaMode",
+                    "caption": "Art der Ansage",
+                    "options": [
+                        {
+                            "caption": "Sprachausgabe (TextToSpeech)",
+                            "value": 0
+                        },
+                        {
+                            "caption": "Durchsage mit Gong (Announcement)",
+                            "value": 1
+                        }
+                    ]
+                },
+                {
+                    "type": "SelectScript",
+                    "name": "AlexaScriptID",
+                    "caption": "Zusätzlich dieses Skript ausführen (optional, Text in $_IPS['TEXT'])"
+                },
+                {
+                    "type": "Label",
+                    "caption": "Texte (leer = keine Ansage). Platzhalter: {minuten} = Minuten seit dem Öffnen, {status} = aktueller Status"
+                },
+                {
+                    "type": "ValidationTextBox",
+                    "name": "AlexaTextClosed",
+                    "caption": "Ansage bei Geschlossen",
+                    "width": "600px"
+                },
+                {
+                    "type": "ValidationTextBox",
+                    "name": "AlexaTextOpen",
+                    "caption": "Ansage bei Offen",
+                    "width": "600px"
+                },
+                {
+                    "type": "ValidationTextBox",
+                    "name": "AlexaTextVent",
+                    "caption": "Ansage bei Lüftung",
+                    "width": "600px"
+                },
+                {
+                    "type": "ValidationTextBox",
+                    "name": "AlexaTextRepeat",
+                    "caption": "Wiederholte Ansage, solange das Tor offen ist",
+                    "width": "600px"
+                },
+                {
+                    "type": "NumberSpinner",
+                    "name": "AlexaRepeatMin",
+                    "caption": "Wiederholen alle",
+                    "suffix": "min",
+                    "minimum": 0,
+                    "maximum": 1440
+                },
+                {
+                    "type": "NumberSpinner",
+                    "name": "AlexaRepeatCount",
+                    "caption": "Anzahl Wiederholungen (0 = keine)",
+                    "minimum": 0,
+                    "maximum": 100
+                },
+                {
+                    "type": "CheckBox",
+                    "name": "AlexaRepeatVent",
+                    "caption": "Auch in Lüftungsposition wiederholen"
+                },
+                {
+                    "type": "ValidationTextBox",
+                    "name": "AlexaQuietFrom",
+                    "caption": "Ruhezeit von (HH:MM, leer = keine)"
+                },
+                {
+                    "type": "ValidationTextBox",
+                    "name": "AlexaQuietTo",
+                    "caption": "Ruhezeit bis (HH:MM)"
+                },
+                {
+                    "type": "Button",
+                    "caption": "Testansage (Text 'Offen')",
+                    "onClick": "IPS_RequestAction($id, 'AlexaTest', 0);"
                 }
             ]
         },
