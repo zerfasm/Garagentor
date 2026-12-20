@@ -652,6 +652,88 @@
                 {
                     "type": "Label",
                     "caption": "Verglichen wird die absolute Feuchte (g/m³), nicht die relative. Ohne Außensensor entscheidet nur die Innenfeuchte."
+                },
+                {
+                    "type": "Label",
+                    "caption": "Feuchte-Automatik (ohne feste Termine): ein- und ausschalten über den Schalter in der Kachel bzw. die Variable „Feuchte-Automatik aktiv“. Nutzt die Sensoren und Grenzwerte oben. Startet nur, wenn das Tor zu ist."
+                },
+                {
+                    "type": "RowLayout",
+                    "items": [
+                        {
+                            "type": "NumberSpinner",
+                            "name": "HumAutoInterval",
+                            "caption": "Prüfen alle",
+                            "suffix": "min",
+                            "minimum": 5
+                        },
+                        {
+                            "type": "NumberSpinner",
+                            "name": "HumAutoMaxMin",
+                            "caption": "Höchstens lüften",
+                            "suffix": "min",
+                            "minimum": 1
+                        },
+                        {
+                            "type": "NumberSpinner",
+                            "name": "HumAutoPauseMin",
+                            "caption": "Pause danach mindestens",
+                            "suffix": "min"
+                        }
+                    ]
+                },
+                {
+                    "type": "RowLayout",
+                    "items": [
+                        {
+                            "type": "ValidationTextBox",
+                            "name": "HumAutoFrom",
+                            "caption": "Erlaubt von (HH:MM)"
+                        },
+                        {
+                            "type": "ValidationTextBox",
+                            "name": "HumAutoTo",
+                            "caption": "bis (HH:MM)"
+                        }
+                    ]
+                },
+                {
+                    "type": "Label",
+                    "caption": "Absicherung beim automatischen Schließen nach Plan- oder Automatik-Lüftung. Jede Bedienung über Symcon (Kachel, Taster, Anruf) bricht das Schließen ab."
+                },
+                {
+                    "type": "CheckBox",
+                    "name": "VentAutoClose",
+                    "caption": "Nach der Lüftung automatisch schließen (aus = nur Meldung „bitte schließen“)"
+                },
+                {
+                    "type": "RowLayout",
+                    "items": [
+                        {
+                            "type": "NumberSpinner",
+                            "name": "VentWarnSec",
+                            "caption": "Vorwarnung vor dem Schließen",
+                            "suffix": "s",
+                            "minimum": 0
+                        },
+                        {
+                            "type": "ValidationTextBox",
+                            "name": "VentWarnText",
+                            "caption": "Alexa-Text Vorwarnung",
+                            "width": "400px"
+                        }
+                    ]
+                },
+                {
+                    "type": "CheckBox",
+                    "name": "VentNoCloseNearby",
+                    "caption": "Nicht schließen, wenn jemand in der Nähe ist (Geofence) – dann nur Meldung"
+                },
+                {
+                    "type": "SelectVariable",
+                    "name": "VentCloseBlockID",
+                    "caption": "Sperrvariable (optional, z. B. Bewegungsmelder Einfahrt): true = nicht schließen",
+                    "width": "500px"
                 }
             ]
         },

@@ -127,6 +127,18 @@ class Garagentor extends IPSModule
         $this->RegisterPropertyFloat('HumTempMin', 5.0);
         $this->RegisterPropertyFloat('HumAbsDiff', 1.0);
         $this->RegisterPropertyInteger('HumMinVentMin', 5);
+        // Feuchte-Automatik ohne feste Termine
+        $this->RegisterPropertyInteger('HumAutoInterval', 30);
+        $this->RegisterPropertyInteger('HumAutoMaxMin', 15);
+        $this->RegisterPropertyInteger('HumAutoPauseMin', 60);
+        $this->RegisterPropertyString('HumAutoFrom', '08:00');
+        $this->RegisterPropertyString('HumAutoTo', '20:00');
+        // Absicherung automatisches Schließen nach Lüftung
+        $this->RegisterPropertyBoolean('VentAutoClose', true);
+        $this->RegisterPropertyInteger('VentWarnSec', 60);
+        $this->RegisterPropertyString('VentWarnText', 'Achtung, das Garagentor schließt gleich.');
+        $this->RegisterPropertyBoolean('VentNoCloseNearby', true);
+        $this->RegisterPropertyInteger('VentCloseBlockID', 0);
 
         // Alexa-Ansagen (Echo Remote)
         $this->RegisterPropertyBoolean('AlexaEnabled', false);
@@ -195,9 +207,12 @@ class Garagentor extends IPSModule
         $this->RegisterAttributeString('ScheduleDone', '{}');
         $this->RegisterAttributeFloat('VentCloseAt', 0.0);
         $this->RegisterAttributeFloat('PlanVentStart', 0.0);
+        $this->RegisterAttributeBoolean('VentByAuto', false);
+        $this->RegisterAttributeBoolean('VentCloseWarned', false);
+        $this->RegisterAttributeFloat('LastAutoVentEnd', 0.0);
 
         // Timer (rufen RequestAction mit dem Timernamen auf)
-        foreach (['SequenceTimer', 'MotionTimer', 'ConfirmTimer', 'PositionTimer', 'OpenTooLongTimer', 'ImpulseOffTimer', 'ReconnectTimer', 'NearbyTimer', 'PersistTimer', 'AlexaTimer', 'SafetyTimer', 'ScheduleTimer', 'VentCloseTimer'] as $timer) {
+        foreach (['SequenceTimer', 'MotionTimer', 'ConfirmTimer', 'PositionTimer', 'OpenTooLongTimer', 'ImpulseOffTimer', 'ReconnectTimer', 'NearbyTimer', 'PersistTimer', 'AlexaTimer', 'SafetyTimer', 'ScheduleTimer', 'VentCloseTimer', 'HumAutoTimer'] as $timer) {
             $this->RegisterTimer($timer, 0, 'IPS_RequestAction($_IPS[\'TARGET\'], \'' . $timer . '\', 0);');
         }
 
@@ -233,6 +248,8 @@ class Garagentor extends IPSModule
         $newPlan = @$this->GetIDForIdent('VentPlanActive') === false;
         $this->RegisterVariableBoolean('VentPlanActive', 'Lüftungsplan aktiv', '~Switch', 53);
         $this->EnableAction('VentPlanActive');
+        $this->RegisterVariableBoolean('HumAutoActive', 'Feuchte-Automatik aktiv', '~Switch', 54);
+        $this->EnableAction('HumAutoActive');
         if ($newPlan) {
             $this->SetValue('VentPlanActive', true);
         }
@@ -310,7 +327,7 @@ class Garagentor extends IPSModule
             $this->resumeOpenTooLong();
         }
         $this->checkConnection();
-        $this->SetTimerInterval('ScheduleTimer', count($this->ventSchedule()) > 0 ? 30000 : 0);
+        $this->updateVentTimers();
         $this->resumeVentClose();
         $this->updateTile();
     }
@@ -396,6 +413,15 @@ class Garagentor extends IPSModule
                 break;
             case 'VentCloseTimer':
                 $this->onVentCloseTimer();
+                break;
+            case 'HumAutoTimer':
+                $this->onHumAutoTimer();
+                break;
+            case 'HumAutoActive':
+                $this->SetValue('HumAutoActive', (bool) $Value);
+                $this->addLog('Visualisierung', 'Feuchte-Automatik ' . ($Value ? 'eingeschaltet' : 'ausgeschaltet'));
+                $this->updateVentTimers();
+                $this->updateTile();
                 break;
             case 'VentPlanActive':
             case 'AlexaActive':
@@ -673,7 +699,7 @@ class Garagentor extends IPSModule
         try {
             $this->WriteAttributeString('LearnMode', '');
             $steps = $this->plan($command, $source);
-            if ($source !== 'Wochenplan' && $this->ReadAttributeFloat('VentCloseAt') > 0) {
+            if (!in_array($source, ['Wochenplan', 'Feuchte-Automatik'], true) && $this->ReadAttributeFloat('VentCloseAt') > 0) {
                 // Jemand anderes bedient das Tor: geplantes Schließen verwerfen
                 $this->WriteAttributeFloat('VentCloseAt', 0.0);
                 $this->SetTimerInterval('VentCloseTimer', 0);
@@ -1673,6 +1699,7 @@ class Garagentor extends IPSModule
             'alexa'      => (bool) $this->GetValue('AlexaActive'),
             'callClose'  => (bool) $this->GetValue('CallCloseActive'),
             'ventPlan'   => (bool) $this->GetValue('VentPlanActive'),
+            'humAuto'    => $this->humSensorsSet() ? (bool) $this->GetValue('HumAutoActive') : null,
             'lastCaller' => (string) $this->GetValue('LastCaller'),
             'nearby'     => $this->ReadPropertyBoolean('GeofenceEnabled') ? (bool) $this->GetValue('Nearby') : null,
             'contact'    => $this->sensorClosed(),
@@ -2009,6 +2036,7 @@ class Garagentor extends IPSModule
 
     private function onScheduleTimer(): void
     {
+        $this->humWatch();
         if (!$this->GetValue('VentPlanActive')) {
             return;
         }
@@ -2018,7 +2046,6 @@ class Garagentor extends IPSModule
         $nowMin = (int) date('G') * 60 + (int) date('i');
         $done = json_decode($this->ReadAttributeString('ScheduleDone'), true) ?: [];
 
-        $this->humWatch();
         foreach ($this->ventSchedule() as $row) {
             if (empty($row[$dayKey])) {
                 continue;
@@ -2047,7 +2074,9 @@ class Garagentor extends IPSModule
             }
             $this->addLog('Wochenplan', 'Lüftung für ' . ($this->ReadPropertyBoolean('HumControl') ? 'höchstens ' : '') . $minutes . ' Minuten (' . $row['Start'] . ')');
             $this->WriteAttributeFloat('PlanVentStart', microtime(true));
-            $this->WriteAttributeFloat('VentCloseAt', microtime(true) + $minutes * 60);
+            $this->WriteAttributeBoolean('VentByAuto', false);
+            $this->WriteAttributeBoolean('VentCloseWarned', false);
+                $this->WriteAttributeFloat('VentCloseAt', microtime(true) + $minutes * 60);
             $this->runCommand(self::CMD_VENT, 'Wochenplan');
             $this->SetTimerInterval('VentCloseTimer', $minutes * 60000);
             $this->notify('Garage lüftet', 'Wochenplan: Tor fährt für ' . $minutes . ' Minuten in Lüftungsposition.', 'NotifyVentPlan');
@@ -2105,7 +2134,9 @@ class Garagentor extends IPSModule
     /** Während einer Plan-Lüftung: früher schließen, wenn Ziel erreicht oder es zu kalt wird. */
     private function humWatch(): void
     {
-        if (!$this->ReadPropertyBoolean('HumControl') || $this->ReadAttributeFloat('VentCloseAt') <= 0 || $this->state() !== self::ST_VENT) {
+        $auto = $this->ReadAttributeBoolean('VentByAuto');
+        if ((!$this->ReadPropertyBoolean('HumControl') && !$auto) || $this->ReadAttributeFloat('VentCloseAt') <= 0 || $this->state() !== self::ST_VENT
+            || $this->ReadAttributeBoolean('VentCloseWarned')) {
             return;
         }
         $c = $this->climate();
@@ -2125,11 +2156,9 @@ class Garagentor extends IPSModule
         if ($reason === null) {
             return;
         }
-        $this->WriteAttributeFloat('VentCloseAt', 0.0);
-        $this->SetTimerInterval('VentCloseTimer', 0);
-        $this->addLog('Wochenplan', 'Lüftung beendet: ' . $reason . ' (' . $this->climateText($c) . ')');
-        $this->runCommand(self::CMD_CLOSE, 'Wochenplan');
-        $this->notify('Garage schließt', 'Wochenplan: ' . $reason . ', Tor wird geschlossen.', 'NotifyVentPlan');
+        $source = $auto ? 'Feuchte-Automatik' : 'Wochenplan';
+        $this->addLog($source, 'Lüftung beenden: ' . $reason . ' (' . $this->climateText($c) . ')');
+        $this->ventCloseStep($reason);
     }
 
     private function onVentCloseTimer(): void
@@ -2138,13 +2167,120 @@ class Garagentor extends IPSModule
         if ($this->ReadAttributeFloat('VentCloseAt') <= 0) {
             return;
         }
-        $this->WriteAttributeFloat('VentCloseAt', 0.0);
+        $this->ventCloseStep($this->ReadAttributeBoolean('VentCloseWarned') ? '' : 'Lüftungszeit vorbei');
+    }
+
+    /**
+     * Automatisches Schließen nach einer Plan- oder Automatik-Lüftung, abgesichert:
+     * 1. nur aus der Lüftungsposition, 2. nicht, solange jemand in der Nähe ist (Geofence),
+     * 3. erst Vorwarnung (Push + Alexa), dann nach der Wartezeit schließen.
+     * Jede Bedienung über Symcon in dieser Zeit bricht das Schließen ab.
+     */
+    private function ventCloseStep(string $reason): void
+    {
+        $source = $this->ReadAttributeBoolean('VentByAuto') ? 'Feuchte-Automatik' : 'Wochenplan';
         if ($this->state() !== self::ST_VENT) {
-            $this->addLog('Wochenplan', 'Schließen übersprungen: Tor ist ' . self::STATE_NAMES[$this->state()]);
+            $this->addLog($source, 'Schließen übersprungen: Tor ist ' . self::STATE_NAMES[$this->state()]);
+            $this->endVentClose();
             return;
         }
-        $this->runCommand(self::CMD_CLOSE, 'Wochenplan');
-        $this->notify('Garage schließt', 'Wochenplan: Lüftungszeit vorbei, Tor wird geschlossen.', 'NotifyVentPlan');
+        if (!$this->ReadPropertyBoolean('VentAutoClose')) {
+            $this->addLog($source, 'Lüftung vorbei, automatisches Schließen ist ausgeschaltet');
+            $this->notify('Garage lüftet noch', $source . ': ' . ($reason ?: 'Lüftung vorbei') . '. Bitte Tor schließen.', 'NotifyVentPlan', 1);
+            $this->endVentClose();
+            return;
+        }
+        $block = $this->ventCloseBlocked();
+        if ($block !== null) {
+            // Im Zweifel nicht schließen: Tor bleibt in Lüftung, Meldung an dich
+            $this->addLog($source, 'Nicht automatisch geschlossen: ' . $block);
+            $this->notify('Lüftung beendet, Tor bleibt offen', $source . ': nicht automatisch geschlossen, weil ' . $block . '. Bitte selbst schließen.', 'NotifyVentPlan', 1);
+            $this->endVentClose();
+            return;
+        }
+        $warn = max(0, $this->ReadPropertyInteger('VentWarnSec'));
+        if ($warn > 0 && !$this->ReadAttributeBoolean('VentCloseWarned')) {
+            $this->WriteAttributeBoolean('VentCloseWarned', true);
+            $this->WriteAttributeFloat('VentCloseAt', microtime(true) + $warn);
+            $this->SetTimerInterval('VentCloseTimer', $warn * 1000);
+            $this->addLog($source, 'Vorwarnung: Tor schließt in ' . $warn . ' Sekunden' . ($reason !== '' ? ' (' . $reason . ')' : ''));
+            $this->notify('Garage schließt gleich', $source . ': Tor schließt in ' . $warn . ' Sekunden. Abbrechen: in der Kachel Stopp drücken.', 'NotifyVentPlan', 1);
+            if ($this->GetValue('AlexaActive')) {
+                $this->alexaAnnounce($this->ReadPropertyString('VentWarnText'), true);
+            }
+            return;
+        }
+        $this->endVentClose();
+        $this->WriteAttributeFloat('LastAutoVentEnd', microtime(true));
+        $this->runCommand(self::CMD_CLOSE, $source);
+        $this->notify('Garage schließt', $source . ': Tor wird geschlossen.', 'NotifyVentPlan');
+    }
+
+    /** Grund, warum nicht automatisch geschlossen werden darf, oder null. */
+    private function ventCloseBlocked(): ?string
+    {
+        if ($this->ReadPropertyBoolean('VentNoCloseNearby') && $this->ReadPropertyBoolean('GeofenceEnabled') && $this->GetValue('Nearby')) {
+            return 'jemand in der Nähe ist (Geofence)';
+        }
+        $id = $this->ReadPropertyInteger('VentCloseBlockID');
+        if ($id > 0 && IPS_VariableExists($id) && GetValue($id)) {
+            return 'die Sperrvariable aktiv ist';
+        }
+        if ($id > 0 && !IPS_VariableExists($id)) {
+            return 'die Sperrvariable fehlt';
+        }
+        return null;
+    }
+
+    private function endVentClose(): void
+    {
+        $this->WriteAttributeFloat('VentCloseAt', 0.0);
+        $this->SetTimerInterval('VentCloseTimer', 0);
+        $this->WriteAttributeBoolean('VentCloseWarned', false);
+    }
+
+    private function humSensorsSet(): bool
+    {
+        return $this->ReadPropertyInteger('HumInTempID') > 0 && $this->ReadPropertyInteger('HumInHumID') > 0;
+    }
+
+    private function updateVentTimers(): void
+    {
+        $auto = $this->GetValue('HumAutoActive') && $this->humSensorsSet();
+        $this->SetTimerInterval('ScheduleTimer', (count($this->ventSchedule()) > 0 || $auto) ? 30000 : 0);
+        $this->SetTimerInterval('HumAutoTimer', $auto ? max(5, $this->ReadPropertyInteger('HumAutoInterval')) * 60000 : 0);
+    }
+
+    /** Feuchte-Automatik: lüftet ohne feste Termine, wenn die Werte passen. Nur aus "zu". */
+    private function onHumAutoTimer(): void
+    {
+        if (!$this->GetValue('HumAutoActive') || !$this->humSensorsSet()) {
+            return;
+        }
+        if ($this->state() !== self::ST_CLOSED || $this->ReadAttributeFloat('VentCloseAt') > 0) {
+            return; // nur aus geschlossenem Tor, kein Eintrag nötig
+        }
+        if (!$this->inTimeWindow($this->ReadPropertyString('HumAutoFrom'), $this->ReadPropertyString('HumAutoTo'))) {
+            return;
+        }
+        $pause = $this->ReadPropertyInteger('HumAutoPauseMin') * 60;
+        if (microtime(true) - $this->ReadAttributeFloat('LastAutoVentEnd') < $pause) {
+            return;
+        }
+        $climate = $this->climate();
+        if ($this->humStartBlocked($climate) !== null) {
+            $this->SendDebug('Feuchte-Automatik', 'kein Lüften: ' . $this->humStartBlocked($climate), 0);
+            return;
+        }
+        $minutes = max(1, $this->ReadPropertyInteger('HumAutoMaxMin'));
+        $this->addLog('Feuchte-Automatik', 'Lüftung für höchstens ' . $minutes . ' Minuten (' . $this->climateText($climate) . ')');
+        $this->WriteAttributeFloat('PlanVentStart', microtime(true));
+        $this->WriteAttributeBoolean('VentByAuto', true);
+        $this->WriteAttributeBoolean('VentCloseWarned', false);
+        $this->WriteAttributeFloat('VentCloseAt', microtime(true) + $minutes * 60);
+        $this->runCommand(self::CMD_VENT, 'Feuchte-Automatik');
+        $this->SetTimerInterval('VentCloseTimer', $minutes * 60000);
+        $this->notify('Garage lüftet', 'Feuchte-Automatik: Tor fährt für höchstens ' . $minutes . ' Minuten in Lüftungsposition.', 'NotifyVentPlan');
     }
 
     /** Nach Neustart: geplantes Schließen aus der Lüftung fortsetzen. */

@@ -2,7 +2,7 @@
 
 Steuert ein Garagentor über einen HomeMatic-Schaltaktor (Impuls auf den Schalteingang des Antriebs), führt den Torzustand nach, öffnet bei Anrufen freigegebener Rufnummern über den FRITZ!Box-Anrufmonitor und fährt eine Lüftungsposition über die Laufzeit an.
 
-Autor: Zerfasm · Version 1.4.0
+Autor: Zerfasm · Version 1.6.0
 
 Ausgelegt für: IP-Symcon 9, RaspberryMatic, HM-LC-Sw1-Pl-CT-R1, HomeMatic-Fensterkontakt, HM-PB-6-WM55. Mindestens IP-Symcon 7.1 (wegen der eigenen Kachel).
 
@@ -34,7 +34,7 @@ Mit dem Modul [Echo Remote](https://symcon.de/en/module-store/fonzo-ipsymconecho
 
 ## Kachel
 
-Das Modul bringt eine eigene Kachel für die Kachel-Visualisierung mit. Sie zeigt das Tor mit der geschätzten Position, den Status, den letzten Anruf und den Geofence-Status. Sie hat Buttons für Öffnen, Schließen, Stopp und Lüftung und vier Schalter: *Anrufsteuerung*, *Anruf schließt*, *Alexa* und *Lüftungsplan*. Die Schalter gibt es auch als Variablen, also auch für eigene Skripte und Automationen. Dafür in der Kachel-Visualisierung einfach die Garagentor-Instanz hinzufügen.
+Das Modul bringt eine eigene Kachel für die Kachel-Visualisierung mit. Sie zeigt das Tor mit der geschätzten Position, den Status, den letzten Anruf und den Geofence-Status. Sie hat Buttons für Öffnen, Schließen, Stopp und Lüftung und die Schalter *Anrufsteuerung*, *Anruf schließt*, *Alexa*, *Lüftungsplan* und (wenn Sensoren gewählt sind) *Feuchte-Automatik*. Die Schalter gibt es auch als Variablen, also auch für eigene Skripte und Automationen. Dafür in der Kachel-Visualisierung einfach die Garagentor-Instanz hinzufügen.
 
 ## Geofence als zusätzliche Bedingung (optional)
 
@@ -82,6 +82,23 @@ Das Tor schließt früher, wenn
 
 Verglichen wird die absolute Feuchte, weil kalte Außenluft mit 90 % relativer Feuchte oft trockener ist als warme Garagenluft mit 65 %. Übersprungene Termine und der Grund fürs Schließen stehen mit den Messwerten im Ereignisprotokoll. Die Kachel zeigt die aktuellen Werte.
 
+### Feuchte-Automatik (ohne feste Termine)
+
+Mit dem Schalter *Feuchte-Automatik* (Kachel oder Variable *Feuchte-Automatik aktiv*, Standard aus) prüft das Modul im eingestellten Abstand (Standard alle 30 Minuten) die Sensoren und lüftet, sobald die Werte passen. Es gelten dieselben Sensoren und Grenzwerte wie bei der Feuchtesteuerung. Dazu kommen:
+- eine Höchstdauer pro Lüftung (Standard 15 Minuten),
+- eine Mindestpause nach jeder Lüftung (Standard 60 Minuten),
+- ein erlaubtes Zeitfenster (Standard 08:00 bis 20:00, leer = immer).
+
+Wie beim Wochenplan startet die Automatik nur, wenn das Tor **zu** ist.
+
+### Bedienen während der Lüftung
+
+- Über Symcon (Kachel, Taster, Anruf, Skript): Das automatische Schließen entfällt. Das Tor bleibt, wo du es hingefahren hast, und fährt nie von selbst zurück in die Lüftung.
+- Vor dem automatischen Schließen kommt eine Vorwarnung (Standard 60 Sekunden) per Push/Telegram/Pushover und, wenn Alexa an ist, als Ansage. Stopp oder ein anderer Befehl in dieser Zeit bricht das Schließen ab. Auch ein Anruf zum Öffnen bricht es ab.
+- Unmittelbar vor dem Impuls prüft das Modul noch einmal: Tor in Lüftungsposition, Sperrvariable nicht aktiv (optional, z. B. Bewegungsmelder an der Einfahrt) und, nur wenn der Geofence genutzt wird, niemand in der Nähe. Sonst schließt es nicht, sondern meldet „Lüftung beendet, Tor bleibt offen“.
+- *Nach der Lüftung automatisch schließen* lässt sich ausschalten. Dann meldet das Modul nur, dass die Lüftung vorbei ist.
+- Über Handsender oder Taster direkt am Antrieb sieht das Modul die Fahrt nicht, weil es nur den Kontakt „zu“ gibt. Fährst du das Tor so ganz zu, erkennt das Modul es am Kontakt und beendet die Lüftung. Andernfalls sendet es am Ende der Lüftung einen Impuls zum Schließen. Kommt danach keine Meldung „zu“, meldet das Modul eine Störung.
+
 Jeder Impuls an den Aktor steht mit Uhrzeit im Ereignisprotokoll („Impuls gesendet“). So lässt sich jederzeit nachvollziehen, ob eine Fahrt vom Modul kam.
 
 ## Meldung „Tor zu lange offen“
@@ -126,7 +143,7 @@ Wird das Tor per Handsender oder Wandtaster bewegt, erkennt das Modul das am Sen
 
 ## Variablen
 
-Status, Steuerung (Öffnen/Schließen/Stopp/Lüftung), Position (geschätzt, %), Status verlässlich, Anrufsteuerung aktiv, Anruf schließt, Alexa aktiv, Lüftungsplan aktiv, Geofence: in der Nähe, Letzter Anrufer, Ereignisprotokoll (letzte 50 Einträge).
+Status, Steuerung (Öffnen/Schließen/Stopp/Lüftung), Position (geschätzt, %), Status verlässlich, Anrufsteuerung aktiv, Anruf schließt, Alexa aktiv, Lüftungsplan aktiv, Feuchte-Automatik aktiv, Geofence: in der Nähe, Letzter Anrufer, Ereignisprotokoll (letzte 50 Einträge).
 
 ## PHP-Befehle
 

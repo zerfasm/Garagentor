@@ -53,10 +53,11 @@
         <button class="gar-btn gar-call" id="gar-callclose" onclick="garToggle('CallCloseActive')">Anruf schließt: –</button>
         <button class="gar-btn gar-call" id="gar-alexa" onclick="garToggle('AlexaActive')">Alexa: –</button>
         <button class="gar-btn gar-call" id="gar-ventplan" onclick="garToggle('VentPlanActive')">Lüftungsplan: –</button>
+        <button class="gar-btn gar-call" id="gar-humauto" style="display:none" onclick="garToggle('HumAutoActive')">Feuchte-Automatik: –</button>
     </div>
 </div>
 <script>
-    var garSwitch = { CallControl: false, CallCloseActive: false, AlexaActive: false, VentPlanActive: false };
+    var garSwitch = { CallControl: false, CallCloseActive: false, AlexaActive: false, VentPlanActive: false, HumAutoActive: false };
     var garColors = ['#2ea043', '#e3a008', '#e04040', '#e3a008', '#f07020', '#3399ff', '#888888', '#e04040'];
 
     function garToggle(ident) {
@@ -98,6 +99,12 @@
         }
         if (d.alexa !== undefined) {
             garSetSwitch('AlexaActive', 'gar-alexa', 'Alexa', d.alexa);
+        }
+        if (d.humAuto !== undefined) {
+            document.getElementById('gar-humauto').style.display = (d.humAuto === null) ? 'none' : '';
+            if (d.humAuto !== null) {
+                garSetSwitch('HumAutoActive', 'gar-humauto', 'Feuchte-Automatik', d.humAuto);
+            }
         }
         if (d.ventPlan !== undefined) {
             garSetSwitch('VentPlanActive', 'gar-ventplan', 'Lüftungsplan', d.ventPlan);
