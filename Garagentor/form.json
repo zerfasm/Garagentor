@@ -97,7 +97,7 @@
                 {
                     "type": "NumberSpinner",
                     "name": "RuntimeOpen",
-                    "caption": "Laufzeit Auf",
+                    "caption": "Laufzeit Auf (gilt, solange nicht eingelernt)",
                     "suffix": "ms",
                     "minimum": 1000,
                     "maximum": 120000
@@ -105,7 +105,7 @@
                 {
                     "type": "NumberSpinner",
                     "name": "RuntimeClose",
-                    "caption": "Laufzeit Zu",
+                    "caption": "Laufzeit Zu (gilt, solange nicht eingelernt)",
                     "suffix": "ms",
                     "minimum": 1000,
                     "maximum": 120000
@@ -553,11 +553,16 @@
             "caption": "Einlernen"
         },
         {
+            "type": "Label",
+            "name": "LearnedInfo",
+            "caption": "%LEARNED%"
+        },
+        {
             "type": "RowLayout",
             "items": [
                 {
                     "type": "Button",
-                    "caption": "Laufzeit Zu einlernen (Tor muss offen sein)",
+                    "caption": "Laufzeit Zu einlernen (Tor muss ganz offen sein)",
                     "onClick": "IPS_RequestAction($id, 'LearnClose', 0);"
                 },
                 {
@@ -569,6 +574,11 @@
                     "type": "Button",
                     "caption": "Endlage offen erreicht",
                     "onClick": "IPS_RequestAction($id, 'LearnOpenStop', 0);"
+                },
+                {
+                    "type": "Button",
+                    "caption": "Gelernte Zeiten löschen",
+                    "onClick": "IPS_RequestAction($id, 'LearnReset', 0);"
                 }
             ]
         },

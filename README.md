@@ -2,7 +2,7 @@
 
 Steuert ein Garagentor über einen HomeMatic-Schaltaktor (Impuls auf den Schalteingang des Antriebs), führt den Torzustand nach, öffnet bei Anrufen freigegebener Rufnummern über den FRITZ!Box-Anrufmonitor und fährt eine Lüftungsposition über die Laufzeit an.
 
-Autor: Zerfasm · Version 1.1
+Autor: Zerfasm · Version 1.1.2
 
 Ausgelegt für: IP-Symcon 9, RaspberryMatic, HM-LC-Sw1-Pl-CT-R1, HomeMatic-Fensterkontakt, HM-PB-6-WM55. Mindestens IP-Symcon 7.1 (wegen der eigenen Kachel).
 
@@ -21,8 +21,9 @@ Danach: *Objekt hinzufügen > Instanz > Garagentor*. Symcon legt dabei automatis
 3. **Anruf:** IP-Adresse der FRITZ!Box eintragen. Dann die Garagen-Rufnummer eintragen und die freigegebenen Rufnummern in die Liste aufnehmen. Format egal: `+49 171 …`, `0049171…` und `0171…` gelten als gleich.
 4. **Taster:** Für jede Taste des HM-PB-6-WM55 die Variable `PRESS_SHORT` oder `PRESS_LONG` des Kanals wählen und eine Aktion zuordnen. Vorschlag: Taste 1 Öffnen, Taste 2 Schließen, Taste 3 Lüftung, jeweils `PRESS_LONG` = Stopp.
 5. **Laufzeiten einlernen** (unten im Formular):
-   - Tor ganz öffnen, dann *Laufzeit Zu einlernen*. Das Modul schließt das Tor und misst die Zeit, bis der Sensor „zu“ meldet.
-   - Tor schließen, dann *Laufzeit Auf messen*. Sobald das Tor ganz offen steht, *Endlage offen erreicht* klicken.
+   - Tor ganz öffnen, dann *Laufzeit Zu einlernen*. Das Modul schließt das Tor und misst die Zeit, bis der Sensor „zu“ meldet. Das läuft automatisch.
+   - Tor schließen, dann *Laufzeit Auf messen*. Sobald das Tor ganz offen steht, *Endlage offen erreicht* klicken. Weil es keinen Offen-Sensor gibt, musst du hier selbst stoppen.
+   - Gelernte Zeiten werden separat gespeichert und haben Vorrang vor den Feldern im Formular. Die aktiven Werte stehen über den Einlern-Buttons. Mit *Gelernte Zeiten löschen* gelten wieder die Formularwerte.
 6. **Lüftung:** *Fahrzeit bis Lüftungsposition* einstellen (z. B. 3000 ms) und mit dem Button *Lüftung* testen. Die Zeit muss so lang sein, dass der Fensterkontakt sicher „nicht zu“ meldet.
 7. **Aktor-Prüfung (optional):** Unter *Geräte* die Variable `UNREACH` des Aktors wählen (Wartungskanal 0 des Geräts). Ist eine Duty-Cycle-Variable vorhanden, zum Beispiel eine Systemvariable der RaspberryMatic, kann auch sie gewählt werden. Ist der Aktor nicht erreichbar oder der Duty Cycle zu hoch, sendet das Modul keinen Impuls und meldet das sofort.
 8. **Benachrichtigung:** Die gewünschten Kanäle einschalten (Symcon-App über die Kachel-Visualisierung, Telegram, Pushover) und unter *Ereignisse* festlegen, wofür eine Nachricht kommen soll.
