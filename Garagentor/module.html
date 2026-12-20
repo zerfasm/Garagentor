@@ -16,7 +16,7 @@
     .gar-call { border-radius: 12px; padding: 4px 10px; }
     .gar-call.on { border-color: var(--gar-accent); color: var(--gar-accent); }
     .gar-warn { color: #e04040; }
-    .gar-switches { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+    .gar-switches { display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px; }
 </style>
 <div class="gar">
     <div class="gar-top">
@@ -51,10 +51,11 @@
         <button class="gar-btn gar-call" id="gar-call" onclick="garToggle('CallControl')">Anrufsteuerung: –</button>
         <button class="gar-btn gar-call" id="gar-callclose" onclick="garToggle('CallCloseActive')">Anruf schließt: –</button>
         <button class="gar-btn gar-call" id="gar-alexa" onclick="garToggle('AlexaActive')">Alexa: –</button>
+        <button class="gar-btn gar-call" id="gar-ventplan" onclick="garToggle('VentPlanActive')">Lüftungsplan: –</button>
     </div>
 </div>
 <script>
-    var garSwitch = { CallControl: false, CallCloseActive: false, AlexaActive: false };
+    var garSwitch = { CallControl: false, CallCloseActive: false, AlexaActive: false, VentPlanActive: false };
     var garColors = ['#2ea043', '#e3a008', '#e04040', '#e3a008', '#f07020', '#3399ff', '#888888', '#e04040'];
 
     function garToggle(ident) {
@@ -96,6 +97,9 @@
         }
         if (d.alexa !== undefined) {
             garSetSwitch('AlexaActive', 'gar-alexa', 'Alexa', d.alexa);
+        }
+        if (d.ventPlan !== undefined) {
+            garSetSwitch('VentPlanActive', 'gar-ventplan', 'Lüftungsplan', d.ventPlan);
         }
         if (d.contact !== undefined) {
             document.getElementById('gar-contact').textContent = 'Kontakt: ' + (d.contact ? 'zu' : 'nicht zu');

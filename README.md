@@ -2,7 +2,7 @@
 
 Steuert ein Garagentor über einen HomeMatic-Schaltaktor (Impuls auf den Schalteingang des Antriebs), führt den Torzustand nach, öffnet bei Anrufen freigegebener Rufnummern über den FRITZ!Box-Anrufmonitor und fährt eine Lüftungsposition über die Laufzeit an.
 
-Autor: Zerfasm · Version 1.3.5
+Autor: Zerfasm · Version 1.3.6
 
 Ausgelegt für: IP-Symcon 9, RaspberryMatic, HM-LC-Sw1-Pl-CT-R1, HomeMatic-Fensterkontakt, HM-PB-6-WM55. Mindestens IP-Symcon 7.1 (wegen der eigenen Kachel).
 
@@ -34,7 +34,7 @@ Mit dem Modul [Echo Remote](https://symcon.de/en/module-store/fonzo-ipsymconecho
 
 ## Kachel
 
-Das Modul bringt eine eigene Kachel für die Kachel-Visualisierung mit. Sie zeigt das Tor mit der geschätzten Position, den Status, den letzten Anruf und den Geofence-Status. Sie hat Buttons für Öffnen, Schließen, Stopp und Lüftung und drei Schalter: *Anrufsteuerung*, *Anruf schließt* und *Alexa*. Die Schalter gibt es auch als Variablen, also auch für eigene Skripte und Automationen. Dafür in der Kachel-Visualisierung einfach die Garagentor-Instanz hinzufügen.
+Das Modul bringt eine eigene Kachel für die Kachel-Visualisierung mit. Sie zeigt das Tor mit der geschätzten Position, den Status, den letzten Anruf und den Geofence-Status. Sie hat Buttons für Öffnen, Schließen, Stopp und Lüftung und vier Schalter: *Anrufsteuerung*, *Anruf schließt*, *Alexa* und *Lüftungsplan*. Die Schalter gibt es auch als Variablen, also auch für eigene Skripte und Automationen. Dafür in der Kachel-Visualisierung einfach die Garagentor-Instanz hinzufügen.
 
 ## Geofence als zusätzliche Bedingung (optional)
 
@@ -55,6 +55,19 @@ So ist der Webhook abgesichert:
 - Meldungen mit einem Zeitstempel älter als 10 Minuten werden verworfen. Das schützt gegen wiederholte, mitgeschnittene Anfragen.
 - „In der Nähe“ kann sich nach einer einstellbaren Zeit automatisch zurücksetzen, falls ein „Verlassen“ verloren geht.
 - Den Webhook nur über HTTPS (Symcon Connect) aufrufen, nie unverschlüsselt aus dem Internet.
+
+## Lüftungs-Wochenplan
+
+Unter *Lüftungs-Wochenplan* legst du beliebig viele Lüftungszeiten an: Wochentage, Startzeit (HH:MM) und Dauer in Minuten. Zur Startzeit fährt das Tor in die Lüftungsposition und nach Ablauf der Dauer wieder zu. Jeder Eintrag läuft höchstens einmal am Tag.
+
+- Der Plan startet nur, wenn das Tor **zu** ist. Ist es offen oder gestoppt, wird der Termin übersprungen und im Ereignisprotokoll vermerkt.
+- Bedienst du das Tor in der Zwischenzeit selbst (Kachel, Taster, Anruf, Skript), verwirft das Modul das geplante Schließen. Es fährt dann nicht mehr von sich aus zu.
+- Verlässt das Tor die Lüftungsposition auf anderem Weg, wird das geplante Schließen ebenfalls verworfen.
+- Nach einem Neustart von Symcon wird ein geplantes Schließen fortgesetzt.
+- Mit dem Schalter *Lüftungsplan* in der Kachel (Variable *Lüftungsplan aktiv*) setzt du den Plan aus, zum Beispiel im Urlaub.
+- Optional kommt beim Start eine Meldung über die gewählten Kanäle.
+
+Jeder Impuls an den Aktor steht mit Uhrzeit im Ereignisprotokoll („Impuls gesendet“). So lässt sich jederzeit nachvollziehen, ob eine Fahrt vom Modul kam.
 
 ## Meldung „Tor zu lange offen“
 
@@ -98,7 +111,7 @@ Wird das Tor per Handsender oder Wandtaster bewegt, erkennt das Modul das am Sen
 
 ## Variablen
 
-Status, Steuerung (Öffnen/Schließen/Stopp/Lüftung), Position (geschätzt, %), Status verlässlich, Anrufsteuerung aktiv, Geofence: in der Nähe, Letzter Anrufer, Ereignisprotokoll (letzte 50 Einträge).
+Status, Steuerung (Öffnen/Schließen/Stopp/Lüftung), Position (geschätzt, %), Status verlässlich, Anrufsteuerung aktiv, Anruf schließt, Alexa aktiv, Lüftungsplan aktiv, Geofence: in der Nähe, Letzter Anrufer, Ereignisprotokoll (letzte 50 Einträge).
 
 ## PHP-Befehle
 

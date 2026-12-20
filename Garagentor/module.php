@@ -114,6 +114,9 @@ class Garagentor extends IPSModule
         $this->RegisterPropertyInteger('GeofenceMaxAge', 600);
         $this->RegisterPropertyInteger('GeofenceTimeoutMin', 0);
 
+        // Lüftungs-Wochenplan
+        $this->RegisterPropertyString('VentSchedule', '[]');
+
         // Alexa-Ansagen (Echo Remote)
         $this->RegisterPropertyBoolean('AlexaEnabled', false);
         $this->RegisterPropertyString('AlexaDevices', '[]');
@@ -152,6 +155,7 @@ class Garagentor extends IPSModule
         $this->RegisterPropertyBoolean('NotifyMovement', false);
         $this->RegisterPropertyBoolean('NotifySecondFactor', true);
         $this->RegisterPropertyBoolean('NotifyConnection', true);
+        $this->RegisterPropertyBoolean('NotifyVentPlan', true);
 
         // Laufzeitdaten
         $this->RegisterAttributeInteger('Direction', -1);
@@ -177,9 +181,11 @@ class Garagentor extends IPSModule
         $this->RegisterAttributeInteger('OpenNotifyCount', 0);
         $this->RegisterAttributeFloat('OpenNotifyLast', 0.0);
         $this->RegisterAttributeBoolean('AlexaRepeatMigrated', false);
+        $this->RegisterAttributeString('ScheduleDone', '{}');
+        $this->RegisterAttributeFloat('VentCloseAt', 0.0);
 
         // Timer (rufen RequestAction mit dem Timernamen auf)
-        foreach (['SequenceTimer', 'MotionTimer', 'ConfirmTimer', 'PositionTimer', 'OpenTooLongTimer', 'ImpulseOffTimer', 'ReconnectTimer', 'NearbyTimer', 'PersistTimer', 'AlexaTimer', 'SafetyTimer'] as $timer) {
+        foreach (['SequenceTimer', 'MotionTimer', 'ConfirmTimer', 'PositionTimer', 'OpenTooLongTimer', 'ImpulseOffTimer', 'ReconnectTimer', 'NearbyTimer', 'PersistTimer', 'AlexaTimer', 'SafetyTimer', 'ScheduleTimer', 'VentCloseTimer'] as $timer) {
             $this->RegisterTimer($timer, 0, 'IPS_RequestAction($_IPS[\'TARGET\'], \'' . $timer . '\', 0);');
         }
 
@@ -212,6 +218,12 @@ class Garagentor extends IPSModule
         $this->EnableAction('AlexaActive');
         $this->RegisterVariableBoolean('CallCloseActive', 'Anruf darf schließen', '~Switch', 52);
         $this->EnableAction('CallCloseActive');
+        $newPlan = @$this->GetIDForIdent('VentPlanActive') === false;
+        $this->RegisterVariableBoolean('VentPlanActive', 'Lüftungsplan aktiv', '~Switch', 53);
+        $this->EnableAction('VentPlanActive');
+        if ($newPlan) {
+            $this->SetValue('VentPlanActive', true);
+        }
         if ($newAlexa) {
             $this->SetValue('AlexaActive', $this->ReadPropertyBoolean('AlexaEnabled'));
         }
@@ -286,6 +298,8 @@ class Garagentor extends IPSModule
             $this->resumeOpenTooLong();
         }
         $this->checkConnection();
+        $this->SetTimerInterval('ScheduleTimer', count($this->ventSchedule()) > 0 ? 30000 : 0);
+        $this->resumeVentClose();
         $this->updateTile();
     }
 
@@ -365,10 +379,18 @@ class Garagentor extends IPSModule
                 $this->addLog('Visualisierung', 'Anrufsteuerung ' . ($Value ? 'aktiviert' : 'gesperrt'));
                 $this->updateTile();
                 break;
+            case 'ScheduleTimer':
+                $this->onScheduleTimer();
+                break;
+            case 'VentCloseTimer':
+                $this->onVentCloseTimer();
+                break;
+            case 'VentPlanActive':
             case 'AlexaActive':
             case 'CallCloseActive':
                 $this->SetValue($Ident, (bool) $Value);
-                $this->addLog('Visualisierung', ($Ident === 'AlexaActive' ? 'Alexa-Ansagen ' : 'Schließen per Anruf ') . ($Value ? 'eingeschaltet' : 'ausgeschaltet'));
+                $names = ['AlexaActive' => 'Alexa-Ansagen ', 'CallCloseActive' => 'Schließen per Anruf ', 'VentPlanActive' => 'Lüftungsplan '];
+                $this->addLog('Visualisierung', $names[$Ident] . ($Value ? 'eingeschaltet' : 'ausgeschaltet'));
                 if ($Ident === 'AlexaActive' && !$Value) {
                     $this->SetTimerInterval('AlexaTimer', 0);
                 }
@@ -639,6 +661,11 @@ class Garagentor extends IPSModule
         try {
             $this->WriteAttributeString('LearnMode', '');
             $steps = $this->plan($command, $source);
+            if ($source !== 'Wochenplan' && $this->ReadAttributeFloat('VentCloseAt') > 0) {
+                // Jemand anderes bedient das Tor: geplantes Schließen verwerfen
+                $this->WriteAttributeFloat('VentCloseAt', 0.0);
+                $this->SetTimerInterval('VentCloseTimer', 0);
+            }
             if ($steps === null) {
                 return; // nichts zu tun, bereits protokolliert
             }
@@ -1013,6 +1040,11 @@ class Garagentor extends IPSModule
         // Offen-Überwachung
         if ($newState !== self::ST_CLOSED) {
             $this->SetTimerInterval('SafetyTimer', 0);
+        }
+        if ($oldState === self::ST_VENT && $newState !== self::ST_VENT && $this->ReadAttributeFloat('VentCloseAt') > 0) {
+            // Tor hat die Lüftung verlassen: geplantes Schließen verwerfen
+            $this->WriteAttributeFloat('VentCloseAt', 0.0);
+            $this->SetTimerInterval('VentCloseTimer', 0);
         }
         if ($newState === self::ST_CLOSED) {
             $this->SetTimerInterval('OpenTooLongTimer', 0);
@@ -1628,6 +1660,7 @@ class Garagentor extends IPSModule
             'call'       => (bool) $this->GetValue('CallControl'),
             'alexa'      => (bool) $this->GetValue('AlexaActive'),
             'callClose'  => (bool) $this->GetValue('CallCloseActive'),
+            'ventPlan'   => (bool) $this->GetValue('VentPlanActive'),
             'lastCaller' => (string) $this->GetValue('LastCaller'),
             'nearby'     => $this->ReadPropertyBoolean('GeofenceEnabled') ? (bool) $this->GetValue('Nearby') : null,
             'contact'    => $this->sensorClosed(),
@@ -1943,6 +1976,89 @@ class Garagentor extends IPSModule
             return null;
         }
         return (int) GetValue((int) $varID);
+    }
+
+    // ------------------------------------------------------------------
+    // Lüftungs-Wochenplan
+    // ------------------------------------------------------------------
+
+    private function ventSchedule(): array
+    {
+        $rows = [];
+        foreach (json_decode($this->ReadPropertyString('VentSchedule'), true) ?: [] as $index => $row) {
+            if (!empty($row['Active']) && $this->parseTime((string) ($row['Start'] ?? '')) !== null && (int) ($row['Duration'] ?? 0) > 0) {
+                $row['_key'] = (string) $index;
+                $rows[] = $row;
+            }
+        }
+        return $rows;
+    }
+
+    private function onScheduleTimer(): void
+    {
+        if (!$this->GetValue('VentPlanActive')) {
+            return;
+        }
+        $days = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+        $today = date('Y-m-d');
+        $dayKey = $days[(int) date('N') - 1];
+        $nowMin = (int) date('G') * 60 + (int) date('i');
+        $done = json_decode($this->ReadAttributeString('ScheduleDone'), true) ?: [];
+
+        foreach ($this->ventSchedule() as $row) {
+            if (empty($row[$dayKey])) {
+                continue;
+            }
+            $start = $this->parseTime((string) $row['Start']);
+            // Fenster von 3 Minuten, damit ein verspäteter Timer keinen Termin verpasst
+            if ($nowMin < $start || $nowMin > $start + 2 || ($done[$row['_key']] ?? '') === $today) {
+                continue;
+            }
+            $done[$row['_key']] = $today;
+            $this->WriteAttributeString('ScheduleDone', json_encode($done));
+            $minutes = (int) $row['Duration'];
+
+            if ($this->state() !== self::ST_CLOSED) {
+                $this->addLog('Wochenplan', 'Lüftung ' . $row['Start'] . ' übersprungen: Tor ist ' . self::STATE_NAMES[$this->state()]);
+                continue;
+            }
+            $this->addLog('Wochenplan', 'Lüftung für ' . $minutes . ' Minuten (' . $row['Start'] . ')');
+            $this->WriteAttributeFloat('VentCloseAt', microtime(true) + $minutes * 60);
+            $this->runCommand(self::CMD_VENT, 'Wochenplan');
+            $this->SetTimerInterval('VentCloseTimer', $minutes * 60000);
+            $this->notify('Garage lüftet', 'Wochenplan: Tor fährt für ' . $minutes . ' Minuten in Lüftungsposition.', 'NotifyVentPlan');
+        }
+    }
+
+    private function onVentCloseTimer(): void
+    {
+        $this->SetTimerInterval('VentCloseTimer', 0);
+        if ($this->ReadAttributeFloat('VentCloseAt') <= 0) {
+            return;
+        }
+        $this->WriteAttributeFloat('VentCloseAt', 0.0);
+        if ($this->state() !== self::ST_VENT) {
+            $this->addLog('Wochenplan', 'Schließen übersprungen: Tor ist ' . self::STATE_NAMES[$this->state()]);
+            return;
+        }
+        $this->runCommand(self::CMD_CLOSE, 'Wochenplan');
+        $this->notify('Garage schließt', 'Wochenplan: Lüftungszeit vorbei, Tor wird geschlossen.', 'NotifyVentPlan');
+    }
+
+    /** Nach Neustart: geplantes Schließen aus der Lüftung fortsetzen. */
+    private function resumeVentClose(): void
+    {
+        $at = $this->ReadAttributeFloat('VentCloseAt');
+        if ($at <= 0) {
+            $this->SetTimerInterval('VentCloseTimer', 0);
+            return;
+        }
+        if ($this->state() !== self::ST_VENT && !$this->sequenceActive()) {
+            $this->WriteAttributeFloat('VentCloseAt', 0.0);
+            $this->SetTimerInterval('VentCloseTimer', 0);
+            return;
+        }
+        $this->SetTimerInterval('VentCloseTimer', (int) max(5000, ($at - microtime(true)) * 1000));
     }
 
     // ------------------------------------------------------------------

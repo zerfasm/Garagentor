@@ -454,6 +454,122 @@
         },
         {
             "type": "ExpansionPanel",
+            "caption": "Lüftungs-Wochenplan",
+            "items": [
+                {
+                    "type": "Label",
+                    "caption": "Das Tor fährt zur Startzeit in die Lüftungsposition und schließt nach der Dauer wieder. Nur wenn das Tor zu ist. Wird das Tor zwischendurch bedient, entfällt das automatische Schließen."
+                },
+                {
+                    "type": "List",
+                    "name": "VentSchedule",
+                    "caption": "Lüftungszeiten",
+                    "rowCount": 6,
+                    "add": true,
+                    "delete": true,
+                    "columns": [
+                        {
+                            "caption": "Aktiv",
+                            "name": "Active",
+                            "width": "60px",
+                            "add": true,
+                            "edit": {
+                                "type": "CheckBox"
+                            }
+                        },
+                        {
+                            "caption": "Mo",
+                            "name": "Mon",
+                            "width": "45px",
+                            "add": true,
+                            "edit": {
+                                "type": "CheckBox"
+                            }
+                        },
+                        {
+                            "caption": "Di",
+                            "name": "Tue",
+                            "width": "45px",
+                            "add": true,
+                            "edit": {
+                                "type": "CheckBox"
+                            }
+                        },
+                        {
+                            "caption": "Mi",
+                            "name": "Wed",
+                            "width": "45px",
+                            "add": true,
+                            "edit": {
+                                "type": "CheckBox"
+                            }
+                        },
+                        {
+                            "caption": "Do",
+                            "name": "Thu",
+                            "width": "45px",
+                            "add": true,
+                            "edit": {
+                                "type": "CheckBox"
+                            }
+                        },
+                        {
+                            "caption": "Fr",
+                            "name": "Fri",
+                            "width": "45px",
+                            "add": true,
+                            "edit": {
+                                "type": "CheckBox"
+                            }
+                        },
+                        {
+                            "caption": "Sa",
+                            "name": "Sat",
+                            "width": "45px",
+                            "add": true,
+                            "edit": {
+                                "type": "CheckBox"
+                            }
+                        },
+                        {
+                            "caption": "So",
+                            "name": "Sun",
+                            "width": "45px",
+                            "add": true,
+                            "edit": {
+                                "type": "CheckBox"
+                            }
+                        },
+                        {
+                            "caption": "Start (HH:MM)",
+                            "name": "Start",
+                            "width": "110px",
+                            "add": "12:00",
+                            "edit": {
+                                "type": "ValidationTextBox"
+                            }
+                        },
+                        {
+                            "caption": "Dauer (min)",
+                            "name": "Duration",
+                            "width": "auto",
+                            "add": 30,
+                            "edit": {
+                                "type": "NumberSpinner",
+                                "minimum": 1,
+                                "maximum": 1440
+                            }
+                        }
+                    ]
+                },
+                {
+                    "type": "Label",
+                    "caption": "Ein- und Ausschalten über die Variable bzw. den Kachel-Schalter 'Lüftungsplan aktiv'."
+                }
+            ]
+        },
+        {
+            "type": "ExpansionPanel",
             "caption": "Alexa-Ansagen",
             "items": [
                 {
@@ -671,6 +787,11 @@
                     "type": "CheckBox",
                     "name": "NotifyConnection",
                     "caption": "Verbindung zur FRITZ!Box verloren / wiederhergestellt"
+                },
+                {
+                    "type": "CheckBox",
+                    "name": "NotifyVentPlan",
+                    "caption": "Wochenplan: Lüften gestartet / Tor wird geschlossen"
                 }
             ]
         }
