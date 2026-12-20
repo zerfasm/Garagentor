@@ -2,7 +2,7 @@
 
 Steuert ein Garagentor über einen HomeMatic-Schaltaktor (Impuls auf den Schalteingang des Antriebs), führt den Torzustand nach, öffnet bei Anrufen freigegebener Rufnummern über den FRITZ!Box-Anrufmonitor und fährt eine Lüftungsposition über die Laufzeit an.
 
-Autor: Zerfasm · Version 1.3.1
+Autor: Zerfasm · Version 1.3.2
 
 Ausgelegt für: IP-Symcon 9, RaspberryMatic, HM-LC-Sw1-Pl-CT-R1, HomeMatic-Fensterkontakt, HM-PB-6-WM55. Mindestens IP-Symcon 7.1 (wegen der eigenen Kachel).
 
@@ -55,6 +55,10 @@ So ist der Webhook abgesichert:
 - Meldungen mit einem Zeitstempel älter als 10 Minuten werden verworfen. Das schützt gegen wiederholte, mitgeschnittene Anfragen.
 - „In der Nähe“ kann sich nach einer einstellbaren Zeit automatisch zurücksetzen, falls ein „Verlassen“ verloren geht.
 - Den Webhook nur über HTTPS (Symcon Connect) aufrufen, nie unverschlüsselt aus dem Internet.
+
+## Meldung „Tor zu lange offen“
+
+Steht das Tor länger als die eingestellte Zeit offen (Lüftung zählt mit), kommt eine Meldung über alle aktiven Kanäle (Symcon-App, Telegram, Pushover). Danach erinnert das Modul im eingestellten Abstand bis zur eingestellten Anzahl, solange das Tor nicht zu ist. Nach einem Neustart von Symcon läuft die Überwachung dort weiter, wo sie war. Eine bereits fällige Meldung kommt dann nach wenigen Sekunden.
 
 ## Überwachung der FRITZ!Box-Verbindung
 

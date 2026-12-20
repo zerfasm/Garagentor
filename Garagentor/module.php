@@ -100,6 +100,8 @@ class Garagentor extends IPSModule
 
         // Überwachung
         $this->RegisterPropertyInteger('OpenTooLongMin', 30);
+        $this->RegisterPropertyInteger('OpenTooLongRepeatMin', 15);
+        $this->RegisterPropertyInteger('OpenTooLongRepeatCount', 3);
         $this->RegisterPropertyString('NightFrom', '22:00');
         $this->RegisterPropertyString('NightTo', '06:00');
 
@@ -170,6 +172,8 @@ class Garagentor extends IPSModule
         $this->RegisterAttributeInteger('HookLockUntil', 0);
         $this->RegisterAttributeInteger('AlexaRepeats', 0);
         $this->RegisterAttributeFloat('OpenSince', 0.0);
+        $this->RegisterAttributeInteger('OpenNotifyCount', 0);
+        $this->RegisterAttributeFloat('OpenNotifyLast', 0.0);
 
         // Timer (rufen RequestAction mit dem Timernamen auf)
         foreach (['SequenceTimer', 'MotionTimer', 'ConfirmTimer', 'PositionTimer', 'OpenTooLongTimer', 'ImpulseOffTimer', 'ReconnectTimer', 'NearbyTimer', 'PersistTimer', 'AlexaTimer', 'SafetyTimer'] as $timer) {
@@ -271,6 +275,7 @@ class Garagentor extends IPSModule
         $learning = $this->ReadAttributeString('LearnMode') !== '' && microtime(true) - $this->ReadAttributeFloat('LearnStart') < 130;
         if (!$skipInit && !$learning) {
             $this->initState();
+            $this->resumeOpenTooLong();
         }
         $this->checkConnection();
         $this->updateTile();
@@ -1003,8 +1008,12 @@ class Garagentor extends IPSModule
         if ($newState === self::ST_CLOSED) {
             $this->SetTimerInterval('OpenTooLongTimer', 0);
             $this->SetTimerInterval('ConfirmTimer', 0);
-        } elseif ($oldState === self::ST_CLOSED && $this->ReadPropertyInteger('OpenTooLongMin') > 0) {
-            $this->SetTimerInterval('OpenTooLongTimer', $this->ReadPropertyInteger('OpenTooLongMin') * 60000);
+        } elseif ($oldState === self::ST_CLOSED) {
+            $this->WriteAttributeInteger('OpenNotifyCount', 0);
+            $this->WriteAttributeFloat('OpenNotifyLast', 0.0);
+            if ($this->ReadPropertyInteger('OpenTooLongMin') > 0) {
+                $this->SetTimerInterval('OpenTooLongTimer', $this->ReadPropertyInteger('OpenTooLongMin') * 60000);
+            }
         }
 
         if ($oldState !== $newState) {
@@ -1231,11 +1240,44 @@ class Garagentor extends IPSModule
     private function onOpenTooLongTimer(): void
     {
         $this->SetTimerInterval('OpenTooLongTimer', 0);
-        if ($this->state() !== self::ST_CLOSED) {
-            $minutes = $this->ReadPropertyInteger('OpenTooLongMin');
-            $this->addLog('Modul', 'Tor seit ' . $minutes . ' Minuten nicht geschlossen');
-            $this->notify('Garage noch offen', 'Das Garagentor ist seit ' . $minutes . ' Minuten nicht geschlossen (' . self::STATE_NAMES[$this->state()] . ').', 'NotifyOpenTooLong');
+        if ($this->state() === self::ST_CLOSED) {
+            return;
         }
+        $since = $this->ReadAttributeFloat('OpenSince');
+        $minutes = $since > 0 ? (int) round((microtime(true) - $since) / 60) : $this->ReadPropertyInteger('OpenTooLongMin');
+        $count = $this->ReadAttributeInteger('OpenNotifyCount') + 1;
+        $this->WriteAttributeInteger('OpenNotifyCount', $count);
+        $this->WriteAttributeFloat('OpenNotifyLast', microtime(true));
+        $this->addLog('Modul', 'Tor seit ' . $minutes . ' Minuten nicht geschlossen' . ($count > 1 ? ' (Erinnerung ' . ($count - 1) . ')' : ''));
+        $this->notify('Garage noch offen', 'Das Garagentor ist seit ' . $minutes . ' Minuten nicht geschlossen (' . self::STATE_NAMES[$this->state()] . ').', 'NotifyOpenTooLong');
+
+        // Erinnerungen: nach der ersten Meldung bis zu N weitere im Abstand von X Minuten
+        $repeatMin = $this->ReadPropertyInteger('OpenTooLongRepeatMin');
+        if ($repeatMin > 0 && $count <= $this->ReadPropertyInteger('OpenTooLongRepeatCount')) {
+            $this->SetTimerInterval('OpenTooLongTimer', $repeatMin * 60000);
+        }
+    }
+
+    /** Nach einem Neustart von Symcon die Offen-Überwachung dort fortsetzen, wo sie war. */
+    private function resumeOpenTooLong(): void
+    {
+        $this->SetTimerInterval('OpenTooLongTimer', 0);
+        $firstMin = $this->ReadPropertyInteger('OpenTooLongMin');
+        $since = $this->ReadAttributeFloat('OpenSince');
+        if ($this->state() === self::ST_CLOSED || $firstMin <= 0 || $since <= 0) {
+            return;
+        }
+        $count = $this->ReadAttributeInteger('OpenNotifyCount');
+        if ($count === 0) {
+            $due = $since + $firstMin * 60;
+        } else {
+            $repeatMin = $this->ReadPropertyInteger('OpenTooLongRepeatMin');
+            if ($repeatMin <= 0 || $count > $this->ReadPropertyInteger('OpenTooLongRepeatCount')) {
+                return; // alle Meldungen schon verschickt
+            }
+            $due = $this->ReadAttributeFloat('OpenNotifyLast') + $repeatMin * 60;
+        }
+        $this->SetTimerInterval('OpenTooLongTimer', (int) max(5000, ($due - microtime(true)) * 1000));
     }
 
     // ------------------------------------------------------------------

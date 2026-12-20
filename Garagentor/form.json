@@ -367,6 +367,21 @@
                     "maximum": 1440
                 },
                 {
+                    "type": "NumberSpinner",
+                    "name": "OpenTooLongRepeatMin",
+                    "caption": "Danach erinnern alle (0 = keine Erinnerung)",
+                    "suffix": "min",
+                    "minimum": 0,
+                    "maximum": 1440
+                },
+                {
+                    "type": "NumberSpinner",
+                    "name": "OpenTooLongRepeatCount",
+                    "caption": "Anzahl Erinnerungen",
+                    "minimum": 0,
+                    "maximum": 100
+                },
+                {
                     "type": "ValidationTextBox",
                     "name": "NightFrom",
                     "caption": "Nachtzeit von (HH:MM)"
