@@ -118,6 +118,8 @@ class Garagentor extends IPSModule
         $this->RegisterPropertyBoolean('AlexaEnabled', false);
         $this->RegisterPropertyString('AlexaDevices', '[]');
         $this->RegisterPropertyInteger('AlexaMode', 0);
+        $this->RegisterPropertyInteger('AlexaVolume', 0);
+        $this->RegisterPropertyBoolean('AlexaRestoreVolume', true);
         $this->RegisterPropertyInteger('AlexaScriptID', 0);
         $this->RegisterPropertyString('AlexaTextClosed', 'Das Garagentor ist geschlossen.');
         $this->RegisterPropertyString('AlexaTextOpen', 'Das Garagentor ist offen.');
@@ -1886,28 +1888,60 @@ class Garagentor extends IPSModule
     private function alexaDeliver(string $text): void
     {
         $mode = $this->ReadPropertyInteger('AlexaMode');
+        $globalVolume = $this->ReadPropertyInteger('AlexaVolume');
+        $restore = [];
         foreach (json_decode($this->ReadPropertyString('AlexaDevices'), true) ?: [] as $row) {
             $id = (int) ($row['InstanceID'] ?? 0);
             if ($id <= 0 || !IPS_InstanceExists($id)) {
                 continue;
             }
+            if (!function_exists('EchoRemote_TextToSpeech')) {
+                $this->LogMessage('Echo Remote Modul nicht installiert', KL_WARNING);
+                break;
+            }
             try {
+                // Lautstärke: pro Gerät (Spalte) oder global, 0 = nicht verändern
+                $volume = (int) ($row['Volume'] ?? 0);
+                if ($volume <= 0) {
+                    $volume = $globalVolume;
+                }
+                if ($volume > 0 && function_exists('EchoRemote_SetVolume')) {
+                    $old = $this->echoVolume($id);
+                    if ($old !== null && $old !== $volume && $this->ReadPropertyBoolean('AlexaRestoreVolume')) {
+                        $restore[$id] = $old;
+                    }
+                    @EchoRemote_SetVolume($id, min(100, $volume));
+                }
                 if ($mode === 1 && function_exists('EchoRemote_Announcement')) {
                     @EchoRemote_Announcement($id, $text);
-                } elseif (function_exists('EchoRemote_TextToSpeech')) {
-                    @EchoRemote_TextToSpeech($id, $text);
                 } else {
-                    $this->LogMessage('Echo Remote Modul nicht installiert', KL_WARNING);
-                    break;
+                    @EchoRemote_TextToSpeech($id, $text);
                 }
             } catch (\Throwable $e) {
                 $this->SendDebug('Alexa', $e->getMessage(), 0);
+            }
+        }
+        if (count($restore) > 0) {
+            // Läuft im Hintergrund: warten, bis die Ansage gesprochen ist, dann zurückstellen
+            IPS_Sleep((int) min(30000, 3000 + mb_strlen($text) * 90));
+            foreach ($restore as $id => $old) {
+                @EchoRemote_SetVolume($id, $old);
             }
         }
         $scriptID = $this->ReadPropertyInteger('AlexaScriptID');
         if ($scriptID > 0 && IPS_ScriptExists($scriptID)) {
             IPS_RunScriptEx($scriptID, ['TEXT' => $text, 'GARAGE' => $this->InstanceID]);
         }
+    }
+
+    /** Aktuelle Lautstärke eines Echo-Remote-Geräts (Variable mit Ident EchoVolume), sonst null. */
+    private function echoVolume(int $instanceID): ?int
+    {
+        $varID = @IPS_GetObjectIDByIdent('EchoVolume', $instanceID);
+        if ($varID === false || !IPS_VariableExists((int) $varID)) {
+            return null;
+        }
+        return (int) GetValue((int) $varID);
     }
 
     // ------------------------------------------------------------------

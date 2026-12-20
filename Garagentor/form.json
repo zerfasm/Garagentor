@@ -471,10 +471,22 @@
                         {
                             "caption": "Echo-Remote-Instanz",
                             "name": "InstanceID",
-                            "width": "auto",
+                            "width": "400px",
                             "add": 0,
                             "edit": {
                                 "type": "SelectInstance"
+                            }
+                        },
+                        {
+                            "caption": "Lautstärke (0 = global)",
+                            "name": "Volume",
+                            "width": "auto",
+                            "add": 0,
+                            "edit": {
+                                "type": "NumberSpinner",
+                                "minimum": 0,
+                                "maximum": 100,
+                                "suffix": "%"
                             }
                         }
                     ]
@@ -493,6 +505,19 @@
                             "value": 1
                         }
                     ]
+                },
+                {
+                    "type": "NumberSpinner",
+                    "name": "AlexaVolume",
+                    "caption": "Lautstärke der Ansagen (0 = nicht verändern)",
+                    "suffix": "%",
+                    "minimum": 0,
+                    "maximum": 100
+                },
+                {
+                    "type": "CheckBox",
+                    "name": "AlexaRestoreVolume",
+                    "caption": "Danach vorherige Lautstärke wiederherstellen"
                 },
                 {
                     "type": "SelectScript",

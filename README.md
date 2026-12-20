@@ -2,7 +2,7 @@
 
 Steuert ein Garagentor über einen HomeMatic-Schaltaktor (Impuls auf den Schalteingang des Antriebs), führt den Torzustand nach, öffnet bei Anrufen freigegebener Rufnummern über den FRITZ!Box-Anrufmonitor und fährt eine Lüftungsposition über die Laufzeit an.
 
-Autor: Zerfasm · Version 1.3.3
+Autor: Zerfasm · Version 1.3.4
 
 Ausgelegt für: IP-Symcon 9, RaspberryMatic, HM-LC-Sw1-Pl-CT-R1, HomeMatic-Fensterkontakt, HM-PB-6-WM55. Mindestens IP-Symcon 7.1 (wegen der eigenen Kachel).
 
@@ -30,7 +30,7 @@ Danach: *Objekt hinzufügen > Instanz > Garagentor*. Symcon legt dabei automatis
 
 ## Alexa-Ansagen
 
-Mit dem Modul [Echo Remote](https://symcon.de/en/module-store/fonzo-ipsymconechoremote) sagt Alexa an, wenn das Tor *Geschlossen*, *Offen* oder in *Lüftung* ist. Die Texte für jede Position stellst du selbst ein. Ein leerer Text bedeutet keine Ansage. Bleibt das Tor offen, spricht Alexa die Erinnerungsansage zu denselben Zeiten wie die Meldung „Tor zu lange offen“ (eingestellt unter *Überwachung*). Platzhalter: `{minuten}` (Minuten seit dem Öffnen) und `{status}`. Wahlweise als Sprachausgabe oder als Durchsage mit Gong, auf mehreren Echos, mit optionaler Ruhezeit. Zusätzlich kann ein eigenes Skript ausgeführt werden, das den Text in `$_IPS['TEXT']` bekommt.
+Mit dem Modul [Echo Remote](https://symcon.de/en/module-store/fonzo-ipsymconechoremote) sagt Alexa an, wenn das Tor *Geschlossen*, *Offen* oder in *Lüftung* ist. Die Texte für jede Position stellst du selbst ein. Ein leerer Text bedeutet keine Ansage. Bleibt das Tor offen, spricht Alexa die Erinnerungsansage zu denselben Zeiten wie die Meldung „Tor zu lange offen“ (eingestellt unter *Überwachung*). Platzhalter: `{minuten}` (Minuten seit dem Öffnen) und `{status}`. Wahlweise als Sprachausgabe oder als Durchsage mit Gong, auf mehreren Echos, mit optionaler Ruhezeit. Die Lautstärke stellst du global oder pro Echo ein (0 = nicht verändern). Danach wird auf Wunsch die vorherige Lautstärke wiederhergestellt. Zusätzlich kann ein eigenes Skript ausgeführt werden, das den Text in `$_IPS['TEXT']` bekommt.
 
 ## Kachel
 
