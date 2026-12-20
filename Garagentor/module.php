@@ -151,7 +151,7 @@ class Garagentor extends IPSModule
         $this->RegisterAttributeInteger('HookLockUntil', 0);
 
         // Timer (rufen RequestAction mit dem Timernamen auf)
-        foreach (['SequenceTimer', 'MotionTimer', 'ConfirmTimer', 'PositionTimer', 'OpenTooLongTimer', 'ImpulseOffTimer', 'ReconnectTimer', 'NearbyTimer'] as $timer) {
+        foreach (['SequenceTimer', 'MotionTimer', 'ConfirmTimer', 'PositionTimer', 'OpenTooLongTimer', 'ImpulseOffTimer', 'ReconnectTimer', 'NearbyTimer', 'PersistTimer'] as $timer) {
             $this->RegisterTimer($timer, 0, 'IPS_RequestAction($_IPS[\'TARGET\'], \'' . $timer . '\', 0);');
         }
 
@@ -165,6 +165,8 @@ class Garagentor extends IPSModule
     public function ApplyChanges()
     {
         parent::ApplyChanges();
+        $skipInit = $this->GetBuffer('SkipInit') === '1';
+        $this->SetBuffer('SkipInit', '');
 
         $this->registerProfiles();
 
@@ -230,7 +232,10 @@ class Garagentor extends IPSModule
             $this->registerHook($this->hookPath());
         }
 
-        $this->initState();
+        // Nach dem Speichern gelernter Laufzeiten den Torzustand nicht neu ermitteln
+        if (!$skipInit) {
+            $this->initState();
+        }
         $this->checkConnection();
         $this->updateTile();
     }
@@ -343,18 +348,32 @@ class Garagentor extends IPSModule
                 $this->SetTimerInterval('ImpulseOffTimer', 0);
                 @HM_WriteValueBoolean($this->ReadPropertyInteger('ActorID'), 'STATE', false);
                 break;
+            case 'PersistTimer':
+                $this->persistLearnedRuntimes();
+                break;
             case 'LearnReset':
                 $this->WriteAttributeInteger('LearnedOpen', 0);
                 $this->WriteAttributeInteger('LearnedClose', 0);
                 $this->UpdateFormField('LearnedInfo', 'caption', $this->learnedInfo());
                 $this->addLog('Einlernen', 'Gelernte Laufzeiten gelöscht, es gelten die Werte aus dem Formular');
-                echo 'Gelernte Laufzeiten gelöscht.';
+                $this->formMessage('Gelernte Laufzeiten gelöscht.');
                 break;
             case 'LearnClose':
                 $this->learnCloseStart();
                 break;
             case 'LearnOpenStart':
                 $this->learnOpenStart();
+                break;
+            case 'LearnStop':
+            case 'LearnCloseStop':
+                $mode = $this->ReadAttributeString('LearnMode');
+                if ($mode === 'close') {
+                    $this->learnCloseStop();
+                } elseif ($mode === 'open') {
+                    $this->learnOpenStop();
+                } else {
+                    $this->formMessage('Es läuft keine Messung. Bitte zuerst "Laufzeit Zu messen" oder "Laufzeit Auf messen" starten.');
+                }
                 break;
             case 'LearnOpenStop':
                 $this->learnOpenStop();
@@ -364,7 +383,7 @@ class Garagentor extends IPSModule
                 break;
             case 'TestCall':
                 $this->HandleCall((string) $Value, '');
-                echo 'Testanruf ausgewertet: ' . $this->GetValue('LastCaller');
+                $this->formMessage('Testanruf ausgewertet: ' . $this->GetValue('LastCaller'));
                 break;
             case 'ClearLog':
                 $this->WriteAttributeString('Log', '[]');
@@ -982,9 +1001,8 @@ class Garagentor extends IPSModule
         $this->SetTimerInterval('ConfirmTimer', 0);
 
         if ($closed) {
-            if ($this->ReadAttributeString('LearnMode') === 'close') {
-                $this->finishLearnClose();
-            }
+            // Bei der Messung Zu beendet nur der Button "Endlage erreicht" die Messung,
+            // weil der Kontakt schon kurz vor der echten Endlage "zu" meldet.
             $wasFault = in_array($state, [self::ST_FAULT, self::ST_UNKNOWN], true);
             $this->applyState(self::ST_CLOSED, -1);
             $this->addLog('Sensor', 'Tor geschlossen' . ($wasFault ? ', Status wieder verlässlich' : ''));
@@ -1102,14 +1120,53 @@ class Garagentor extends IPSModule
     // ------------------------------------------------------------------
 
     /**
-     * Gemessene Laufzeiten werden als Attribut gespeichert und haben Vorrang vor den
-     * Werten im Formular. So kann weder ein offenes Formular noch ein "Übernehmen"
-     * eine neue Messung überschreiben, und es ist kein ApplyChanges nötig.
+     * Eine gemessene Laufzeit gilt sofort (Attribut) und wird kurz danach dauerhaft in
+     * das Formularfeld "Laufzeit Auf/Zu" geschrieben. Ein geöffnetes Formular bekommt den
+     * neuen Wert ebenfalls, damit ein späteres "Übernehmen" ihn nicht überschreibt.
      */
     private function saveLearnedRuntime(string $which, int $ms): void
     {
+        $property = $which === 'open' ? 'RuntimeOpen' : 'RuntimeClose';
         $this->WriteAttributeInteger($which === 'open' ? 'LearnedOpen' : 'LearnedClose', $ms);
+        $this->UpdateFormField($property, 'value', $ms);
         $this->UpdateFormField('LearnedInfo', 'caption', $this->learnedInfo());
+        // Außerhalb des laufenden Ereignisses speichern (ApplyChanges lädt die Instanz neu)
+        $this->SetTimerInterval('PersistTimer', 250);
+    }
+
+    private function persistLearnedRuntimes(): void
+    {
+        $this->SetTimerInterval('PersistTimer', 0);
+        $changed = false;
+        foreach (['LearnedOpen' => 'RuntimeOpen', 'LearnedClose' => 'RuntimeClose'] as $attribute => $property) {
+            $ms = $this->ReadAttributeInteger($attribute);
+            if ($ms > 0 && $ms !== $this->ReadPropertyInteger($property)) {
+                IPS_SetProperty($this->InstanceID, $property, $ms);
+                $changed = true;
+            }
+        }
+        if ($changed) {
+            $this->SetBuffer('SkipInit', '1');
+            IPS_ApplyChanges($this->InstanceID);
+        }
+        foreach (['LearnedOpen' => 'RuntimeOpen', 'LearnedClose' => 'RuntimeClose'] as $attribute => $property) {
+            if ($this->ReadAttributeInteger($attribute) === $this->ReadPropertyInteger($property)) {
+                $this->WriteAttributeInteger($attribute, 0);
+            }
+        }
+        $this->addLog('Einlernen', 'Laufzeiten gespeichert: ' . $this->learnedInfo());
+        $this->UpdateFormField('LearnedInfo', 'caption', $this->learnedInfo());
+    }
+
+    /**
+     * Zeigt eine Meldung im geöffneten Konfigurationsformular. Ein echo in RequestAction
+     * würde Symcon als Fehlermeldung ("... on line 5") anzeigen.
+     */
+    private function formMessage(string $message): void
+    {
+        $this->SendDebug('Formular', $message, 0);
+        $this->UpdateFormField('MessageText', 'caption', $message);
+        $this->UpdateFormField('MessagePopup', 'visible', true);
     }
 
     private function runtimeOpen(): int
@@ -1126,18 +1183,14 @@ class Garagentor extends IPSModule
 
     private function learnedInfo(): string
     {
-        $fmt = function (int $ms): string {
-            return $ms > 0 ? number_format($ms / 1000, 1, ',', '') . ' s (gelernt)' : 'nicht gelernt, Formularwert gilt';
-        };
-        return 'Aktive Laufzeiten: Auf ' . number_format($this->runtimeOpen() / 1000, 1, ',', '') . ' s, Zu ' . number_format($this->runtimeClose() / 1000, 1, ',', '') . ' s  ·  '
-            . 'Gelernt Auf: ' . $fmt($this->ReadAttributeInteger('LearnedOpen')) . ', Zu: ' . $fmt($this->ReadAttributeInteger('LearnedClose'));
+        return 'Aktive Laufzeiten: Auf ' . number_format($this->runtimeOpen() / 1000, 1, ',', '') . ' s, Zu ' . number_format($this->runtimeClose() / 1000, 1, ',', '') . ' s';
     }
 
     private function learnCloseStart(): void
     {
         // Der Sensor entscheidet, nicht der berechnete Status: Tor muss ganz offen stehen.
         if ($this->sensorClosed()) {
-            echo 'Der Sensor meldet "zu". Bitte das Tor zuerst ganz öffnen, dann erneut starten.';
+            $this->formMessage('Der Sensor meldet "zu". Bitte das Tor zuerst ganz öffnen, dann erneut starten.');
             return;
         }
         $this->cancelSequence();
@@ -1145,12 +1198,12 @@ class Garagentor extends IPSModule
         $this->WriteAttributeString('LearnMode', 'close');
         if (!$this->sendImpulse()) {
             $this->WriteAttributeString('LearnMode', '');
-            echo 'Impuls fehlgeschlagen: ' . $this->GetBuffer('ImpulseError');
+            $this->formMessage('Impuls fehlgeschlagen: ' . $this->GetBuffer('ImpulseError'));
             return;
         }
         $this->WriteAttributeFloat('LearnStart', microtime(true));
         $this->addLog('Einlernen', 'Messung Laufzeit Zu gestartet');
-        echo 'Das Tor schließt. Die Laufzeit wird gespeichert, sobald der Sensor "zu" meldet.';
+        $this->formMessage('Das Tor schließt. Klicke "Endlage erreicht", sobald das Tor ganz zu ist.');
     }
 
     private function finishLearnClose(): void
@@ -1158,13 +1211,28 @@ class Garagentor extends IPSModule
         $this->WriteAttributeString('LearnMode', '');
         $ms = (int) (round((microtime(true) - $this->ReadAttributeFloat('LearnStart')) * 10) * 100);
         $this->addLog('Einlernen', 'Laufzeit Zu gemessen: ' . number_format($ms / 1000, 1, ',', '') . ' s');
+        $this->formMessage('Laufzeit Zu gespeichert: ' . number_format($ms / 1000, 1, ',', '') . ' s');
         $this->saveLearnedRuntime('close', $ms);
+    }
+
+    /** Manuelles Ende der Messung Zu (zusätzlich zum automatischen Stopp über den Sensor). */
+    private function learnCloseStop(): void
+    {
+        if ($this->ReadAttributeString('LearnMode') !== 'close') {
+            $this->formMessage('Es läuft keine Messung. Bitte zuerst "Laufzeit Zu einlernen" starten.');
+            return;
+        }
+        $this->finishLearnClose();
+        if (!$this->sensorClosed()) {
+            $this->addLog('Einlernen', 'Hinweis: Endlage zu per Button bestätigt, der Sensor meldet aber noch "nicht zu"');
+        }
+        $this->applyState(self::ST_CLOSED, -1);
     }
 
     private function learnOpenStart(): void
     {
         if (!$this->sensorClosed()) {
-            echo 'Der Sensor meldet "nicht zu". Bitte das Tor zuerst schließen, dann erneut starten.';
+            $this->formMessage('Der Sensor meldet "nicht zu". Bitte das Tor zuerst schließen, dann erneut starten.');
             return;
         }
         $this->cancelSequence();
@@ -1172,18 +1240,18 @@ class Garagentor extends IPSModule
         $this->WriteAttributeString('LearnMode', 'open');
         if (!$this->sendImpulse()) {
             $this->WriteAttributeString('LearnMode', '');
-            echo 'Impuls fehlgeschlagen: ' . $this->GetBuffer('ImpulseError');
+            $this->formMessage('Impuls fehlgeschlagen: ' . $this->GetBuffer('ImpulseError'));
             return;
         }
         $this->WriteAttributeFloat('LearnStart', microtime(true));
         $this->addLog('Einlernen', 'Messung Laufzeit Auf gestartet');
-        echo 'Das Tor öffnet. Klicke "Endlage offen erreicht", sobald das Tor ganz offen steht.';
+        $this->formMessage('Das Tor öffnet. Klicke "Endlage offen erreicht", sobald das Tor ganz offen steht.');
     }
 
     private function learnOpenStop(): void
     {
         if ($this->ReadAttributeString('LearnMode') !== 'open') {
-            echo 'Es läuft keine Messung. Bitte zuerst "Laufzeit Auf messen" starten.';
+            $this->formMessage('Es läuft keine Messung. Bitte zuerst "Laufzeit Auf messen" starten.');
             return;
         }
         $this->WriteAttributeString('LearnMode', '');
@@ -1191,7 +1259,7 @@ class Garagentor extends IPSModule
         $this->applyState(self::ST_OPEN, 1);
         $this->addLog('Einlernen', 'Laufzeit Auf gemessen: ' . number_format($ms / 1000, 1, ',', '') . ' s');
         $this->saveLearnedRuntime('open', $ms);
-        echo 'Laufzeit Auf gespeichert: ' . number_format($ms / 1000, 1, ',', '') . ' s';
+        $this->formMessage('Laufzeit Auf gespeichert: ' . number_format($ms / 1000, 1, ',', '') . ' s');
     }
 
     // ------------------------------------------------------------------

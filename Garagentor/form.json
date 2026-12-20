@@ -97,7 +97,7 @@
                 {
                     "type": "NumberSpinner",
                     "name": "RuntimeOpen",
-                    "caption": "Laufzeit Auf (gilt, solange nicht eingelernt)",
+                    "caption": "Laufzeit Auf (wird beim Einlernen automatisch gesetzt)",
                     "suffix": "ms",
                     "minimum": 1000,
                     "maximum": 120000
@@ -105,7 +105,7 @@
                 {
                     "type": "NumberSpinner",
                     "name": "RuntimeClose",
-                    "caption": "Laufzeit Zu (gilt, solange nicht eingelernt)",
+                    "caption": "Laufzeit Zu (wird beim Einlernen automatisch gesetzt)",
                     "suffix": "ms",
                     "minimum": 1000,
                     "maximum": 120000
@@ -562,7 +562,7 @@
             "items": [
                 {
                     "type": "Button",
-                    "caption": "Laufzeit Zu einlernen (Tor muss ganz offen sein)",
+                    "caption": "Laufzeit Zu messen (Tor muss ganz offen sein)",
                     "onClick": "IPS_RequestAction($id, 'LearnClose', 0);"
                 },
                 {
@@ -572,13 +572,8 @@
                 },
                 {
                     "type": "Button",
-                    "caption": "Endlage offen erreicht",
-                    "onClick": "IPS_RequestAction($id, 'LearnOpenStop', 0);"
-                },
-                {
-                    "type": "Button",
-                    "caption": "Gelernte Zeiten löschen",
-                    "onClick": "IPS_RequestAction($id, 'LearnReset', 0);"
+                    "caption": "Endlage erreicht",
+                    "onClick": "IPS_RequestAction($id, 'LearnStop', 0);"
                 }
             ]
         },
@@ -638,6 +633,20 @@
                     "onClick": "IPS_RequestAction($id, 'ClearLog', 0);"
                 }
             ]
+        },
+        {
+            "type": "PopupAlert",
+            "name": "MessagePopup",
+            "visible": false,
+            "popup": {
+                "items": [
+                    {
+                        "type": "Label",
+                        "name": "MessageText",
+                        "caption": ""
+                    }
+                ]
+            }
         }
     ],
     "status": [
