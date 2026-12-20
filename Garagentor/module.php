@@ -116,6 +116,17 @@ class Garagentor extends IPSModule
 
         // Lüftungs-Wochenplan
         $this->RegisterPropertyString('VentSchedule', '[]');
+        // Feuchtesteuerung für den Wochenplan
+        $this->RegisterPropertyBoolean('HumControl', false);
+        $this->RegisterPropertyInteger('HumInTempID', 0);
+        $this->RegisterPropertyInteger('HumInHumID', 0);
+        $this->RegisterPropertyInteger('HumOutTempID', 0);
+        $this->RegisterPropertyInteger('HumOutHumID', 0);
+        $this->RegisterPropertyFloat('HumStart', 65.0);
+        $this->RegisterPropertyFloat('HumTarget', 60.0);
+        $this->RegisterPropertyFloat('HumTempMin', 5.0);
+        $this->RegisterPropertyFloat('HumAbsDiff', 1.0);
+        $this->RegisterPropertyInteger('HumMinVentMin', 5);
 
         // Alexa-Ansagen (Echo Remote)
         $this->RegisterPropertyBoolean('AlexaEnabled', false);
@@ -183,6 +194,7 @@ class Garagentor extends IPSModule
         $this->RegisterAttributeBoolean('AlexaRepeatMigrated', false);
         $this->RegisterAttributeString('ScheduleDone', '{}');
         $this->RegisterAttributeFloat('VentCloseAt', 0.0);
+        $this->RegisterAttributeFloat('PlanVentStart', 0.0);
 
         // Timer (rufen RequestAction mit dem Timernamen auf)
         foreach (['SequenceTimer', 'MotionTimer', 'ConfirmTimer', 'PositionTimer', 'OpenTooLongTimer', 'ImpulseOffTimer', 'ReconnectTimer', 'NearbyTimer', 'PersistTimer', 'AlexaTimer', 'SafetyTimer', 'ScheduleTimer', 'VentCloseTimer'] as $timer) {
@@ -1664,6 +1676,7 @@ class Garagentor extends IPSModule
             'lastCaller' => (string) $this->GetValue('LastCaller'),
             'nearby'     => $this->ReadPropertyBoolean('GeofenceEnabled') ? (bool) $this->GetValue('Nearby') : null,
             'contact'    => $this->sensorClosed(),
+            'climate'    => ($this->ReadPropertyInteger('HumInHumID') > 0) ? $this->climateText($this->climate()) : '',
         ]);
     }
 
@@ -2005,6 +2018,7 @@ class Garagentor extends IPSModule
         $nowMin = (int) date('G') * 60 + (int) date('i');
         $done = json_decode($this->ReadAttributeString('ScheduleDone'), true) ?: [];
 
+        $this->humWatch();
         foreach ($this->ventSchedule() as $row) {
             if (empty($row[$dayKey])) {
                 continue;
@@ -2022,12 +2036,100 @@ class Garagentor extends IPSModule
                 $this->addLog('Wochenplan', 'Lüftung ' . $row['Start'] . ' übersprungen: Tor ist ' . self::STATE_NAMES[$this->state()]);
                 continue;
             }
-            $this->addLog('Wochenplan', 'Lüftung für ' . $minutes . ' Minuten (' . $row['Start'] . ')');
+            if ($this->ReadPropertyBoolean('HumControl')) {
+                $climate = $this->climate();
+                $reason = $this->humStartBlocked($climate);
+                if ($reason !== null) {
+                    $this->addLog('Wochenplan', 'Lüftung ' . $row['Start'] . ' übersprungen: ' . $reason . ' (' . $this->climateText($climate) . ')');
+                    continue;
+                }
+                $this->addLog('Wochenplan', 'Feuchte passt: ' . $this->climateText($climate));
+            }
+            $this->addLog('Wochenplan', 'Lüftung für ' . ($this->ReadPropertyBoolean('HumControl') ? 'höchstens ' : '') . $minutes . ' Minuten (' . $row['Start'] . ')');
+            $this->WriteAttributeFloat('PlanVentStart', microtime(true));
             $this->WriteAttributeFloat('VentCloseAt', microtime(true) + $minutes * 60);
             $this->runCommand(self::CMD_VENT, 'Wochenplan');
             $this->SetTimerInterval('VentCloseTimer', $minutes * 60000);
             $this->notify('Garage lüftet', 'Wochenplan: Tor fährt für ' . $minutes . ' Minuten in Lüftungsposition.', 'NotifyVentPlan');
         }
+    }
+
+    /** Liefert Innen- und Außenwerte (null, wenn nicht eingestellt oder nicht vorhanden). */
+    private function climate(): array
+    {
+        $read = function (string $prop): ?float {
+            $id = $this->ReadPropertyInteger($prop);
+            return ($id > 0 && IPS_VariableExists($id)) ? (float) GetValue($id) : null;
+        };
+        $c = ['inT' => $read('HumInTempID'), 'inH' => $read('HumInHumID'), 'outT' => $read('HumOutTempID'), 'outH' => $read('HumOutHumID')];
+        $c['inA'] = ($c['inT'] !== null && $c['inH'] !== null) ? self::absHumidity($c['inT'], $c['inH']) : null;
+        $c['outA'] = ($c['outT'] !== null && $c['outH'] !== null) ? self::absHumidity($c['outT'], $c['outH']) : null;
+        return $c;
+    }
+
+    /** Absolute Feuchte in g/m³ (Magnus-Formel). */
+    private static function absHumidity(float $temp, float $rh): float
+    {
+        $sat = 6.112 * exp(17.62 * $temp / (243.12 + $temp));
+        return 216.7 * ($rh / 100 * $sat) / (273.15 + $temp);
+    }
+
+    private function climateText(array $c): string
+    {
+        $f = fn(?float $v, int $d) => $v === null ? '–' : number_format($v, $d, ',', '');
+        $text = 'innen ' . $f($c['inT'], 1) . ' °C, ' . $f($c['inH'], 0) . ' %, ' . $f($c['inA'], 1) . ' g/m³';
+        if ($c['outA'] !== null) {
+            $text .= ' · außen ' . $f($c['outT'], 1) . ' °C, ' . $f($c['outH'], 0) . ' %, ' . $f($c['outA'], 1) . ' g/m³';
+        }
+        return $text;
+    }
+
+    /** Grund, warum nicht gelüftet werden soll, oder null. */
+    private function humStartBlocked(array $c): ?string
+    {
+        if ($c['inT'] === null || $c['inH'] === null) {
+            return 'Innensensor fehlt';
+        }
+        if ($c['inH'] < $this->ReadPropertyFloat('HumStart')) {
+            return 'Feuchte innen unter ' . $this->ReadPropertyFloat('HumStart') . ' %';
+        }
+        if ($c['inT'] < $this->ReadPropertyFloat('HumTempMin')) {
+            return 'zu kalt innen';
+        }
+        if ($c['outA'] !== null && $c['outA'] > $c['inA'] - $this->ReadPropertyFloat('HumAbsDiff')) {
+            return 'Außenluft nicht trockener genug';
+        }
+        return null;
+    }
+
+    /** Während einer Plan-Lüftung: früher schließen, wenn Ziel erreicht oder es zu kalt wird. */
+    private function humWatch(): void
+    {
+        if (!$this->ReadPropertyBoolean('HumControl') || $this->ReadAttributeFloat('VentCloseAt') <= 0 || $this->state() !== self::ST_VENT) {
+            return;
+        }
+        $c = $this->climate();
+        if ($c['inT'] === null || $c['inH'] === null) {
+            return;
+        }
+        $reason = null;
+        if ($c['inT'] < $this->ReadPropertyFloat('HumTempMin')) {
+            $reason = 'Mindesttemperatur unterschritten';
+        } elseif (microtime(true) - $this->ReadAttributeFloat('PlanVentStart') >= $this->ReadPropertyInteger('HumMinVentMin') * 60) {
+            if ($c['inH'] <= $this->ReadPropertyFloat('HumTarget')) {
+                $reason = 'Zielfeuchte erreicht';
+            } elseif ($c['outA'] !== null && $c['outA'] > $c['inA'] - $this->ReadPropertyFloat('HumAbsDiff') / 2) {
+                $reason = 'Außenluft nicht mehr trockener';
+            }
+        }
+        if ($reason === null) {
+            return;
+        }
+        $this->WriteAttributeFloat('VentCloseAt', 0.0);
+        $this->SetTimerInterval('VentCloseTimer', 0);
+        $this->addLog('Wochenplan', 'Lüftung beendet: ' . $reason . ' (' . $this->climateText($c) . ')');
+        $this->runCommand(self::CMD_CLOSE, 'Wochenplan');
+        $this->notify('Garage schließt', 'Wochenplan: ' . $reason . ', Tor wird geschlossen.', 'NotifyVentPlan');
     }
 
     private function onVentCloseTimer(): void

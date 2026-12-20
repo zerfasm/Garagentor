@@ -565,6 +565,93 @@
                 {
                     "type": "Label",
                     "caption": "Ein- und Ausschalten über die Variable bzw. den Kachel-Schalter 'Lüftungsplan aktiv'."
+                },
+                {
+                    "type": "CheckBox",
+                    "name": "HumControl",
+                    "caption": "Feuchtesteuerung: nur lüften, wenn es etwas bringt (Dauer im Plan = Höchstdauer)"
+                },
+                {
+                    "type": "RowLayout",
+                    "items": [
+                        {
+                            "type": "SelectVariable",
+                            "name": "HumInTempID",
+                            "caption": "Temperatur innen",
+                            "width": "260px"
+                        },
+                        {
+                            "type": "SelectVariable",
+                            "name": "HumInHumID",
+                            "caption": "Feuchte innen (%)",
+                            "width": "260px"
+                        }
+                    ]
+                },
+                {
+                    "type": "RowLayout",
+                    "items": [
+                        {
+                            "type": "SelectVariable",
+                            "name": "HumOutTempID",
+                            "caption": "Temperatur außen (optional)",
+                            "width": "260px"
+                        },
+                        {
+                            "type": "SelectVariable",
+                            "name": "HumOutHumID",
+                            "caption": "Feuchte außen (optional)",
+                            "width": "260px"
+                        }
+                    ]
+                },
+                {
+                    "type": "RowLayout",
+                    "items": [
+                        {
+                            "type": "NumberSpinner",
+                            "name": "HumStart",
+                            "caption": "Lüften ab Feuchte innen",
+                            "suffix": "%",
+                            "digits": 0
+                        },
+                        {
+                            "type": "NumberSpinner",
+                            "name": "HumTarget",
+                            "caption": "Schließen bei Feuchte innen",
+                            "suffix": "%",
+                            "digits": 0
+                        },
+                        {
+                            "type": "NumberSpinner",
+                            "name": "HumTempMin",
+                            "caption": "Mindesttemperatur innen",
+                            "suffix": "°C",
+                            "digits": 1
+                        }
+                    ]
+                },
+                {
+                    "type": "RowLayout",
+                    "items": [
+                        {
+                            "type": "NumberSpinner",
+                            "name": "HumAbsDiff",
+                            "caption": "Außenluft mind. trockener um",
+                            "suffix": "g/m³",
+                            "digits": 1
+                        },
+                        {
+                            "type": "NumberSpinner",
+                            "name": "HumMinVentMin",
+                            "caption": "Mindestens lüften",
+                            "suffix": "min"
+                        }
+                    ]
+                },
+                {
+                    "type": "Label",
+                    "caption": "Verglichen wird die absolute Feuchte (g/m³), nicht die relative. Ohne Außensensor entscheidet nur die Innenfeuchte."
                 }
             ]
         },

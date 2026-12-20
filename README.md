@@ -2,7 +2,7 @@
 
 Steuert ein Garagentor über einen HomeMatic-Schaltaktor (Impuls auf den Schalteingang des Antriebs), führt den Torzustand nach, öffnet bei Anrufen freigegebener Rufnummern über den FRITZ!Box-Anrufmonitor und fährt eine Lüftungsposition über die Laufzeit an.
 
-Autor: Zerfasm · Version 1.3.6
+Autor: Zerfasm · Version 1.4.0
 
 Ausgelegt für: IP-Symcon 9, RaspberryMatic, HM-LC-Sw1-Pl-CT-R1, HomeMatic-Fensterkontakt, HM-PB-6-WM55. Mindestens IP-Symcon 7.1 (wegen der eigenen Kachel).
 
@@ -66,6 +66,21 @@ Unter *Lüftungs-Wochenplan* legst du beliebig viele Lüftungszeiten an: Wochent
 - Nach einem Neustart von Symcon wird ein geplantes Schließen fortgesetzt.
 - Mit dem Schalter *Lüftungsplan* in der Kachel (Variable *Lüftungsplan aktiv*) setzt du den Plan aus, zum Beispiel im Urlaub.
 - Optional kommt beim Start eine Meldung über die gewählten Kanäle.
+
+### Feuchtesteuerung (optional)
+
+Mit *Feuchtesteuerung* lüftet der Plan nur, wenn es wirklich etwas bringt. Die Dauer im Plan ist dann die Höchstdauer. Du wählst Temperatur und Feuchte innen (Garagensensor) und optional außen (zum Beispiel HmIP-STHO).
+
+Der Plan startet nur, wenn
+- die Feuchte innen mindestens den Startwert erreicht (Standard 65 %),
+- es innen nicht kälter als die Mindesttemperatur ist (Standard 5 °C),
+- und, mit Außensensor, die Außenluft um mindestens den eingestellten Wert trockener ist (Standard 1,0 g/m³ absolute Feuchte).
+
+Das Tor schließt früher, wenn
+- die Mindesttemperatur innen unterschritten wird (sofort),
+- die Zielfeuchte erreicht ist (Standard 60 %) oder die Außenluft nicht mehr trockener ist. Beides wird erst nach der Mindest-Lüftungszeit geprüft (Standard 5 Minuten), damit kurze Schwankungen das Tor nicht gleich wieder schließen.
+
+Verglichen wird die absolute Feuchte, weil kalte Außenluft mit 90 % relativer Feuchte oft trockener ist als warme Garagenluft mit 65 %. Übersprungene Termine und der Grund fürs Schließen stehen mit den Messwerten im Ereignisprotokoll. Die Kachel zeigt die aktuellen Werte.
 
 Jeder Impuls an den Aktor steht mit Uhrzeit im Ereignisprotokoll („Impuls gesendet“). So lässt sich jederzeit nachvollziehen, ob eine Fahrt vom Modul kam.
 
