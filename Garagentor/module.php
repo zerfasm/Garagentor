@@ -238,6 +238,8 @@ class Garagentor extends IPSModule
         $this->EnableAction('Control');
         $this->RegisterVariableInteger('Position', 'Position (geschätzt)', 'GAR.Percent', 30);
         $this->RegisterVariableBoolean('StateSafe', 'Status verlässlich', '', 40);
+        $this->RegisterVariableBoolean('Contact', 'Kontakt Garagentor', 'GAR.Contact', 45);
+        $this->SetValue('Contact', $this->sensorClosed());
         $this->RegisterVariableBoolean('CallControl', 'Anrufsteuerung aktiv', '~Switch', 50);
         $this->EnableAction('CallControl');
         // Schalter für Kachel/Visualisierung; beim ersten Anlegen aus der alten Formular-Einstellung übernehmen
@@ -1181,6 +1183,7 @@ class Garagentor extends IPSModule
     private function onSensor(bool $closed): void
     {
         $state = $this->state();
+        $this->SetValue('Contact', $closed);
         $this->SetTimerInterval('ConfirmTimer', 0);
         $this->updateTile();
 
@@ -2447,6 +2450,12 @@ class Garagentor extends IPSModule
             foreach ($assoc as [$value, $name, $color]) {
                 IPS_SetVariableProfileAssociation('GAR.Status', $value, $name, '', $color);
             }
+        }
+        if (!IPS_VariableProfileExists('GAR.Contact')) {
+            IPS_CreateVariableProfile('GAR.Contact', VARIABLETYPE_BOOLEAN);
+            IPS_SetVariableProfileIcon('GAR.Contact', 'Garage');
+            IPS_SetVariableProfileAssociation('GAR.Contact', false, 'Nicht zu', '', 0xFF6600);
+            IPS_SetVariableProfileAssociation('GAR.Contact', true, 'Zu', '', 0x00AA00);
         }
         if (!IPS_VariableProfileExists('GAR.Control')) {
             IPS_CreateVariableProfile('GAR.Control', VARIABLETYPE_INTEGER);

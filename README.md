@@ -2,7 +2,7 @@
 
 Steuert ein Garagentor über einen HomeMatic-Schaltaktor (Impuls auf den Schalteingang des Antriebs), führt den Torzustand nach, öffnet bei Anrufen freigegebener Rufnummern über den FRITZ!Box-Anrufmonitor und fährt eine Lüftungsposition über die Laufzeit an.
 
-Autor: Zerfasm · Version 1.6.1
+Autor: Zerfasm · Version 1.6.2
 
 Ausgelegt für: IP-Symcon 9, RaspberryMatic, HM-LC-Sw1-Pl-CT-R1, HomeMatic-Fensterkontakt, HM-PB-6-WM55. Mindestens IP-Symcon 7.1 (wegen der eigenen Kachel).
 
@@ -145,7 +145,7 @@ Hinweis zur Lüftung: Liegt die Lüftungsposition so tief, dass der Kontakt noch
 
 ## Variablen
 
-Status, Steuerung (Öffnen/Schließen/Stopp/Lüftung), Position (geschätzt, %), Status verlässlich, Anrufsteuerung aktiv, Anruf schließt, Alexa aktiv, Lüftungsplan aktiv, Feuchte-Automatik aktiv, Geofence: in der Nähe, Letzter Anrufer, Ereignisprotokoll (letzte 50 Einträge).
+Status, Steuerung (Öffnen/Schließen/Stopp/Lüftung), Position (geschätzt, %), Status verlässlich, Kontakt Garagentor (Zu/Nicht zu, gespiegelt vom Kontaktsensor), Anrufsteuerung aktiv, Anruf schließt, Alexa aktiv, Lüftungsplan aktiv, Feuchte-Automatik aktiv, Geofence: in der Nähe, Letzter Anrufer, Ereignisprotokoll (letzte 50 Einträge).
 
 ## PHP-Befehle
 
