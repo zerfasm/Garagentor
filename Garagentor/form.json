@@ -394,6 +394,13 @@
                     "type": "ValidationTextBox",
                     "name": "NightTo",
                     "caption": "Nachtzeit bis (HH:MM)"
+                },
+                {
+                    "type": "NumberSpinner",
+                    "name": "LogSize",
+                    "caption": "Einträge im Ereignisprotokoll",
+                    "minimum": 5,
+                    "maximum": 500
                 }
             ]
         },

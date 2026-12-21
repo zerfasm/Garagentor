@@ -51,7 +51,6 @@ class Garagentor extends IPSModule
     private const IMPULSE_ON_OFF = 1;
 
     private const CLIENT_SOCKET = '{3CFF0FD9-E306-41DB-9B5A-9D06D38576C3}';
-    private const LOG_SIZE = 50;
     private const BUTTON_DEBOUNCE = 1.0;
 
     // ------------------------------------------------------------------
@@ -116,6 +115,7 @@ class Garagentor extends IPSModule
 
         // Lüftungs-Wochenplan
         $this->RegisterPropertyString('VentSchedule', '[]');
+        $this->RegisterPropertyInteger('LogSize', 50);
         // Feuchtesteuerung für den Wochenplan
         $this->RegisterPropertyBoolean('HumControl', false);
         $this->RegisterPropertyInteger('HumInTempID', 0);
@@ -266,6 +266,7 @@ class Garagentor extends IPSModule
         $this->RegisterVariableBoolean('Nearby', 'Geofence: in der Nähe', '~Presence', 55);
         $this->RegisterVariableString('LastCaller', 'Letzter Anrufer', '', 60);
         $this->RegisterVariableString('EventLog', 'Ereignisprotokoll', '~HTMLBox', 70);
+        $this->renderLog();
 
         if (IPS_GetKernelRunlevel() !== KR_READY) {
             return;
@@ -1678,13 +1679,18 @@ class Garagentor extends IPSModule
         $this->SendDebug($source, $message, 0);
         $log = json_decode($this->ReadAttributeString('Log'), true) ?: [];
         array_unshift($log, ['t' => time(), 's' => $source, 'm' => $message]);
-        $this->WriteAttributeString('Log', json_encode(array_slice($log, 0, self::LOG_SIZE)));
+        $this->WriteAttributeString('Log', json_encode(array_slice($log, 0, $this->logSize())));
         $this->renderLog();
+    }
+
+    private function logSize(): int
+    {
+        return min(500, max(5, $this->ReadPropertyInteger('LogSize')));
     }
 
     private function renderLog(): void
     {
-        $log = json_decode($this->ReadAttributeString('Log'), true) ?: [];
+        $log = array_slice(json_decode($this->ReadAttributeString('Log'), true) ?: [], 0, $this->logSize());
         $html = '<table style="width:100%;border-collapse:collapse;font-size:0.9em">';
         $html .= '<tr><th style="text-align:left">Zeit</th><th style="text-align:left">Quelle</th><th style="text-align:left">Ereignis</th></tr>';
         foreach ($log as $row) {
