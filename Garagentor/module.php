@@ -53,6 +53,18 @@ class Garagentor extends IPSModule
     private const CLIENT_SOCKET = '{3CFF0FD9-E306-41DB-9B5A-9D06D38576C3}';
     private const BUTTON_DEBOUNCE = 1.0;
 
+    // Geofence-Webhook: Sperre je Absender
+    private const HOOK_MAX_FAILS = 5;
+    private const HOOK_WINDOW = 900;
+    private const HOOK_MAX_SENDERS = 50;
+
+    // PIN für die Visualisierung: Fehlversuche und ansteigende Sperrzeiten in Sekunden
+    private const PIN_MAX_FAILS = 5;
+    private const PIN_LOCK_STEPS = [300, 900, 3600];
+
+    // Anlernmodus für neue Rufnummern (Sekunden)
+    private const TEACH_SECONDS = 600;
+
     // ------------------------------------------------------------------
     // Lebenszyklus
     // ------------------------------------------------------------------
@@ -116,6 +128,7 @@ class Garagentor extends IPSModule
         // Lüftungs-Wochenplan
         $this->RegisterPropertyString('VentSchedule', '[]');
         $this->RegisterPropertyInteger('LogSize', 50);
+        $this->RegisterPropertyInteger('LogDays', 30);
         // Feuchtesteuerung für den Wochenplan
         $this->RegisterPropertyBoolean('HumControl', false);
         $this->RegisterPropertyInteger('HumInTempID', 0);
@@ -197,8 +210,17 @@ class Garagentor extends IPSModule
         $this->RegisterAttributeFloat('LearnStart', 0.0);
         $this->RegisterAttributeString('ButtonTimes', '{}');
         $this->RegisterAttributeBoolean('ConnectionLost', false);
-        $this->RegisterAttributeString('HookFails', '[]');
-        $this->RegisterAttributeInteger('HookLockUntil', 0);
+        $this->RegisterAttributeString('HookSenders', '{}');
+        $this->RegisterAttributeInteger('HookNotified', 0);
+        // PIN für die Visualisierung (nur als Hash) und Fehlversuche
+        $this->RegisterAttributeString('PinHash', '');
+        $this->RegisterAttributeString('PinState', '{}');
+        // Anlernmodus und Datenschutz
+        $this->RegisterAttributeInteger('TeachUntil', 0);
+        $this->RegisterAttributeString('TeachCaller', '');
+        $this->RegisterAttributeInteger('LastCallerAt', 0);
+        $this->RegisterAttributeBoolean('NumbersMasked', false);
+        $this->RegisterAttributeBoolean('ConditionMigrated', false);
         $this->RegisterAttributeInteger('AlexaRepeats', 0);
         $this->RegisterAttributeFloat('OpenSince', 0.0);
         $this->RegisterAttributeInteger('OpenNotifyCount', 0);
@@ -214,7 +236,7 @@ class Garagentor extends IPSModule
         $this->RegisterAttributeFloat('LastAutoVentEnd', 0.0);
 
         // Timer (rufen RequestAction mit dem Timernamen auf)
-        foreach (['SequenceTimer', 'MotionTimer', 'ConfirmTimer', 'PositionTimer', 'OpenTooLongTimer', 'ImpulseOffTimer', 'ReconnectTimer', 'NearbyTimer', 'PersistTimer', 'AlexaTimer', 'SafetyTimer', 'ScheduleTimer', 'VentCloseTimer', 'HumAutoTimer'] as $timer) {
+        foreach (['SequenceTimer', 'MotionTimer', 'ConfirmTimer', 'PositionTimer', 'OpenTooLongTimer', 'ImpulseOffTimer', 'ReconnectTimer', 'NearbyTimer', 'PersistTimer', 'AlexaTimer', 'SafetyTimer', 'ScheduleTimer', 'VentCloseTimer', 'HumAutoTimer', 'LogTimer', 'TeachTimer'] as $timer) {
             $this->RegisterTimer($timer, 0, 'IPS_RequestAction($_IPS[\'TARGET\'], \'' . $timer . '\', 0);');
         }
 
@@ -266,10 +288,20 @@ class Garagentor extends IPSModule
         $this->RegisterVariableBoolean('Nearby', 'Geofence: in der Nähe', '~Presence', 55);
         $this->RegisterVariableString('LastCaller', 'Letzter Anrufer', '', 60);
         $this->RegisterVariableString('EventLog', 'Ereignisprotokoll', '~HTMLBox', 70);
+        $this->maskStoredNumbers();
         $this->renderLog();
 
         if (IPS_GetKernelRunlevel() !== KR_READY) {
             return;
+        }
+
+        // Alte Protokolleinträge auch ohne neue Ereignisse löschen
+        $this->cleanup();
+        $this->SetTimerInterval('LogTimer', 3600000);
+        $this->resumeTeach();
+        // Einmalig: Rufnummern ohne Bedingung als "unsicher" kennzeichnen
+        if (!$this->ReadAttributeBoolean('ConditionMigrated')) {
+            $this->SetTimerInterval('PersistTimer', 1000);
         }
 
         // Nachrichten neu registrieren
@@ -340,7 +372,20 @@ class Garagentor extends IPSModule
     public function GetConfigurationForm()
     {
         $form = file_get_contents(__DIR__ . '/form.json');
-        return str_replace(['%HOOK%', '%LEARNED%'], [$this->hookPath(), $this->learnedInfo()], $form);
+        $unsafe = $this->unsafeCallers();
+        $unsafeText = 'UNSICHER: Diese Einträge öffnen allein über die Rufnummer, und Rufnummern lassen sich fälschen: ' . implode(', ', $unsafe) . '. Bitte eine Bedingung wählen und "Ohne Bedingung öffnen (unsicher)" ausschalten.';
+        $form = str_replace('"%UNSAFE_VISIBLE%"', count($unsafe) > 0 ? 'true' : 'false', $form);
+        $texts = [
+            '%HOOK%'    => $this->hookPath(),
+            '%LEARNED%' => $this->learnedInfo(),
+            '%UNSAFE%'  => $unsafeText,
+            '%PIN%'     => $this->pinInfo(),
+            '%TEACH%'   => $this->teachInfo(),
+            '%FORMKEY%' => $this->formKey(),
+        ];
+        return strtr($form, array_map(function ($text) {
+            return substr(json_encode($text, JSON_UNESCAPED_SLASHES), 1, -1); // für JSON maskiert, ohne Anführungszeichen
+        }, $texts));
     }
 
     public function GetConfigurationForParent()
@@ -393,9 +438,12 @@ class Garagentor extends IPSModule
             if ($line === '') {
                 continue;
             }
-            $this->SendDebug('Anrufmonitor', $line, 0);
             // Format: Datum;RING;ConnectionID;Anrufer;Angerufene Nummer;Leitung;
             $fields = explode(';', $line);
+            // Der Anrufmonitor meldet alle Gespräche im Haus: Rufnummern im Debug immer verdecken
+            $this->SendDebug('Anrufmonitor', implode(';', array_merge(array_slice($fields, 0, 3), array_map(function ($field) {
+                return preg_match_all('/\d/', $field) >= 4 ? $this->maskNumber($field) : $field;
+            }, array_slice($fields, 3)))), 0);
             if (count($fields) >= 5 && $fields[1] === 'RING') {
                 $this->HandleCall($fields[3], $fields[4]);
             }
@@ -406,7 +454,40 @@ class Garagentor extends IPSModule
     {
         switch ($Ident) {
             case 'Control':
+                if ($this->pinActive() && !in_array((int) $Value, [self::CMD_CLOSE, self::CMD_STOP], true)) {
+                    $this->addLog('Visualisierung', $this->commandName((int) $Value) . ' abgelehnt: PIN erforderlich');
+                    $this->tileNotice('PIN erforderlich');
+                    break;
+                }
                 $this->runCommand((int) $Value, 'Visualisierung');
+                break;
+            case 'OpenPin':
+                $this->openWithPin((string) $Value);
+                break;
+            case 'PinSet':
+                $this->setPin($Value);
+                break;
+            case 'PinClear':
+                if ($this->formAllowed($Value, true)) {
+                    $this->WriteAttributeString('PinHash', '');
+                    $this->WriteAttributeString('PinState', '{}');
+                    $this->addLog('Formular', 'PIN für die Visualisierung gelöscht');
+                    $this->UpdateFormField('PinInfo', 'caption', $this->pinInfo());
+                    $this->updateTile();
+                    $this->formMessage('PIN gelöscht. Das Tor lässt sich in der Visualisierung wieder ohne PIN öffnen.');
+                }
+                break;
+            case 'TeachStart':
+                if ($this->formAllowed($Value, true)) {
+                    $this->startTeach();
+                }
+                break;
+            case 'TeachStop':
+            case 'TeachTimer':
+                $this->endTeach();
+                break;
+            case 'LogTimer':
+                $this->cleanup();
                 break;
             case 'CallControl':
                 $this->SetValue('CallControl', (bool) $Value);
@@ -495,10 +576,14 @@ class Garagentor extends IPSModule
                 $this->formMessage('Gelernte Laufzeiten gelöscht.');
                 break;
             case 'LearnClose':
-                $this->learnCloseStart();
+                if ($this->formAllowed($Value)) {
+                    $this->learnCloseStart();
+                }
                 break;
             case 'LearnOpenStart':
-                $this->learnOpenStart();
+                if ($this->formAllowed($Value)) {
+                    $this->learnOpenStart();
+                }
                 break;
             case 'LearnStop':
             case 'LearnCloseStop':
@@ -515,11 +600,16 @@ class Garagentor extends IPSModule
                 $this->learnOpenStop();
                 break;
             case 'TestImpulse':
-                $this->runCommand(self::CMD_IMPULSE, 'Test');
+                if ($this->formAllowed($Value)) {
+                    $this->runCommand(self::CMD_IMPULSE, 'Test');
+                }
                 break;
             case 'TestCall':
-                $this->HandleCall((string) $Value, '');
-                $this->formMessage('Testanruf ausgewertet: ' . $this->GetValue('LastCaller'));
+                if ($this->formAllowed($Value)) {
+                    $this->HandleCall((string) $this->formValue($Value), '');
+                    // Kann im Anlernmodus eine volle Rufnummer enthalten, daher nicht in den Debug
+                    $this->formMessage('Testanruf ausgewertet: ' . $this->GetValue('LastCaller'), false);
+                }
                 break;
             case 'ClearLog':
                 $this->WriteAttributeString('Log', '[]');
@@ -527,6 +617,10 @@ class Garagentor extends IPSModule
                 break;
             case 'SetState':
                 // Manuelle Korrektur aus dem Formular
+                if (!$this->formAllowed($Value)) {
+                    break;
+                }
+                $Value = $this->formValue($Value);
                 $this->cancelSequence();
                 $this->applyState((int) $Value, in_array((int) $Value, [self::ST_OPEN, self::ST_STOPPED, self::ST_VENT, self::ST_OPENING], true) ? 1 : -1);
                 $this->addLog('Formular', 'Status manuell gesetzt: ' . self::STATE_NAMES[(int) $Value]);
@@ -583,7 +677,7 @@ class Garagentor extends IPSModule
     {
         $callerNorm = $this->normalizeNumber($Caller);
         $calledNorm = $this->normalizeNumber($Called);
-        $this->SendDebug('Anruf', 'Anrufer=' . $callerNorm . ' Ziel=' . $calledNorm, 0);
+        $this->SendDebug('Anruf', 'Anrufer=' . $this->maskNumber($callerNorm) . ' Ziel=' . $this->maskNumber($calledNorm), 0);
 
         // Nur Anrufe auf die Garagen-Rufnummer(n)
         $targets = array_filter(array_map('trim', explode(',', $this->ReadPropertyString('TargetNumbers'))));
@@ -613,7 +707,14 @@ class Garagentor extends IPSModule
                 break;
             }
         }
-        $label = $entry ? ($entry['Name'] . ' (' . $callerNorm . ')') : $callerNorm;
+        // Bekannte Personen nur mit Namen, fremde Nummern nur mit den letzten 3 Ziffern
+        $label = trim((string) ($entry['Name'] ?? ''));
+        if ($label === '') {
+            $label = $this->maskNumber($callerNorm);
+        }
+        if ($entry === null && $this->teachActive()) {
+            $this->teachCaller($callerNorm);
+        }
 
         if (!$this->GetValue('CallControl')) {
             $this->rejectCall($label, 'Anrufsteuerung gesperrt');
@@ -641,6 +742,9 @@ class Garagentor extends IPSModule
                 $this->notify('Garage: Anruf blockiert', 'Anruf von ' . $label . ' nicht ausgeführt: ' . $reason . '. Falls du das nicht warst, könnte die Rufnummer gefälscht sein.', 'NotifySecondFactor', 1);
                 return;
             }
+        } elseif (!$this->mayOpenWithoutCondition($entry)) {
+            $this->rejectCall($label, 'keine Bedingung eingetragen');
+            return;
         }
 
         // Rate-Limit
@@ -1422,6 +1526,9 @@ class Garagentor extends IPSModule
                 $this->addLog('Modul', 'Alexa-Wiederholung (' . $aMin . ' min, ' . $aCount . 'x) in die Überwachung übernommen');
             }
         }
+        if (!$this->ReadAttributeBoolean('ConditionMigrated')) {
+            $changed = $this->migrateConditions() || $changed;
+        }
         foreach (['LearnedOpen' => 'RuntimeOpen', 'LearnedClose' => 'RuntimeClose', 'LearnedLead' => 'SensorLeadMs'] as $attribute => $property) {
             $ms = $this->ReadAttributeInteger($attribute);
             if ($ms > 0) {
@@ -1451,9 +1558,11 @@ class Garagentor extends IPSModule
      * Zeigt eine Meldung im geöffneten Konfigurationsformular. Ein echo in RequestAction
      * würde Symcon als Fehlermeldung ("... on line 5") anzeigen.
      */
-    private function formMessage(string $message): void
+    private function formMessage(string $message, bool $debug = true): void
     {
-        $this->SendDebug('Formular', $message, 0);
+        if ($debug) {
+            $this->SendDebug('Formular', $message, 0);
+        }
         $this->UpdateFormField('MessageText', 'caption', $message);
         $this->UpdateFormField('MessagePopup', 'visible', true);
     }
@@ -1670,6 +1779,14 @@ class Garagentor extends IPSModule
 
     private function setLastCaller(string $label, string $result): void
     {
+        $this->WriteAttributeInteger('LastCallerAt', time());
+        if ($this->teachActive() && $this->ReadAttributeString('TeachCaller') !== '') {
+            // Anlernmodus: volle Nummer nur hier und im Formular, nie im Protokoll oder in Nachrichten
+            $full = $this->ReadAttributeString('TeachCaller');
+            if ($label === $this->maskNumber($full)) {
+                $label = $full;
+            }
+        }
         $this->SetValue('LastCaller', date('d.m. H:i') . ' ' . $label . ': ' . $result);
         $this->updateTile();
     }
@@ -1679,8 +1796,340 @@ class Garagentor extends IPSModule
         $this->SendDebug($source, $message, 0);
         $log = json_decode($this->ReadAttributeString('Log'), true) ?: [];
         array_unshift($log, ['t' => time(), 's' => $source, 'm' => $message]);
-        $this->WriteAttributeString('Log', json_encode(array_slice($log, 0, $this->logSize())));
+        $this->WriteAttributeString('Log', json_encode(array_slice($this->recentLog($log), 0, $this->logSize())));
         $this->renderLog();
+    }
+
+    /** Nur Einträge innerhalb der eingestellten Aufbewahrungszeit. */
+    private function recentLog(array $log): array
+    {
+        $oldest = time() - $this->logDays() * 86400;
+        return array_values(array_filter($log, function ($row) use ($oldest) {
+            return $row['t'] >= $oldest;
+        }));
+    }
+
+    private function logDays(): int
+    {
+        return min(365, max(1, $this->ReadPropertyInteger('LogDays')));
+    }
+
+    /** Löscht abgelaufene Protokolleinträge, den letzten Anrufer und alte Absender des Webhooks. */
+    private function cleanup(): void
+    {
+        $log = json_decode($this->ReadAttributeString('Log'), true) ?: [];
+        $recent = $this->recentLog($log);
+        if (count($recent) !== count($log)) {
+            $this->WriteAttributeString('Log', json_encode($recent));
+            $this->renderLog();
+        }
+        if ($this->GetValue('LastCaller') !== '' && time() - $this->ReadAttributeInteger('LastCallerAt') > $this->logDays() * 86400) {
+            $this->SetValue('LastCaller', '');
+            $this->updateTile();
+        }
+        $senders = $this->hookSenders();
+        $this->WriteAttributeString('HookSenders', json_encode($senders, JSON_FORCE_OBJECT));
+    }
+
+    // ------------------------------------------------------------------
+    // Datenschutz: Rufnummern verdecken, Anlernmodus
+    // ------------------------------------------------------------------
+
+    /** Verdeckt eine Rufnummer bis auf die letzten 3 Ziffern. */
+    private function maskNumber(string $number): string
+    {
+        $digits = preg_replace('/\D/', '', $number);
+        if ($digits === '') {
+            return '';
+        }
+        return '***' . (strlen($digits) > 3 ? substr($digits, -3) : '');
+    }
+
+    /** Einmalig nach dem Update: schon gespeicherte Rufnummern verdecken. */
+    private function maskStoredNumbers(): void
+    {
+        if ($this->ReadAttributeBoolean('NumbersMasked')) {
+            return;
+        }
+        $mask = function (string $text): string {
+            $text = preg_replace('/(?<=\S) \(\d{3,}\)/', '', $text); // "Name (Nummer)" -> "Name"
+            return preg_replace_callback('/\d{5,}/', function ($m) {
+                return $this->maskNumber($m[0]);
+            }, $text);
+        };
+        $log = json_decode($this->ReadAttributeString('Log'), true) ?: [];
+        foreach ($log as $index => $row) {
+            if (strpos($row['s'], 'Anruf') === 0) {
+                $log[$index]['s'] = $mask($row['s']);
+                $log[$index]['m'] = $mask($row['m']);
+            }
+        }
+        $this->WriteAttributeString('Log', json_encode($log));
+        if ($this->GetValue('LastCaller') !== '') {
+            $this->SetValue('LastCaller', $mask($this->GetValue('LastCaller')));
+            $this->WriteAttributeInteger('LastCallerAt', time());
+        }
+        $this->WriteAttributeBoolean('NumbersMasked', true);
+    }
+
+    private function teachActive(): bool
+    {
+        return time() < $this->ReadAttributeInteger('TeachUntil');
+    }
+
+    private function startTeach(): void
+    {
+        $this->endTeach();
+        $this->WriteAttributeInteger('TeachUntil', time() + self::TEACH_SECONDS);
+        $this->SetTimerInterval('TeachTimer', self::TEACH_SECONDS * 1000);
+        $this->addLog('Formular', 'Anlernmodus für Rufnummern gestartet (' . (self::TEACH_SECONDS / 60) . ' Minuten)');
+        $this->UpdateFormField('TeachInfo', 'caption', $this->teachInfo());
+    }
+
+    private function teachCaller(string $number): void
+    {
+        $this->WriteAttributeString('TeachCaller', $number);
+        $this->UpdateFormField('TeachInfo', 'caption', $this->teachInfo());
+    }
+
+    private function endTeach(): void
+    {
+        $this->SetTimerInterval('TeachTimer', 0);
+        $full = $this->ReadAttributeString('TeachCaller');
+        $wasActive = $this->ReadAttributeInteger('TeachUntil') > 0;
+        $this->WriteAttributeInteger('TeachUntil', 0);
+        $this->WriteAttributeString('TeachCaller', '');
+        if ($full !== '') {
+            $this->SetValue('LastCaller', str_replace($full, $this->maskNumber($full), $this->GetValue('LastCaller')));
+            $this->updateTile();
+        }
+        if ($wasActive) {
+            $this->addLog('Formular', 'Anlernmodus beendet, Rufnummern werden wieder verdeckt');
+        }
+        $this->UpdateFormField('TeachInfo', 'caption', $this->teachInfo());
+    }
+
+    /** Nach Neustart oder "Übernehmen": Restzeit weiterlaufen lassen oder beenden. */
+    private function resumeTeach(): void
+    {
+        $until = $this->ReadAttributeInteger('TeachUntil');
+        if ($until <= 0) {
+            return;
+        }
+        if ($until <= time()) {
+            $this->endTeach();
+            return;
+        }
+        $this->SetTimerInterval('TeachTimer', ($until - time()) * 1000);
+    }
+
+    private function teachInfo(): string
+    {
+        if (!$this->teachActive()) {
+            return 'Anlernmodus aus: Fremde Rufnummern werden verdeckt.';
+        }
+        $number = $this->ReadAttributeString('TeachCaller');
+        return 'Anlernmodus aktiv bis ' . date('H:i', $this->ReadAttributeInteger('TeachUntil')) . ' Uhr. '
+            . ($number !== '' ? 'Letzte unbekannte Nummer: ' . $number : 'Jetzt mit dem neuen Telefon die Garagen-Rufnummer anrufen.');
+    }
+
+    // ------------------------------------------------------------------
+    // Anruf ohne Bedingung
+    // ------------------------------------------------------------------
+
+    /** Ohne Bedingungsvariable öffnet nur, wer ausdrücklich dafür freigeschaltet ist. */
+    private function mayOpenWithoutCondition(array $entry): bool
+    {
+        if (array_key_exists('NoCondition', $entry)) {
+            return !empty($entry['NoCondition']);
+        }
+        // Einträge aus älteren Versionen gelten weiter, bis sie gekennzeichnet sind
+        return !$this->ReadAttributeBoolean('ConditionMigrated');
+    }
+
+    /** Aktive Einträge, die allein über die Rufnummer öffnen (Name oder verdeckte Nummer). */
+    private function unsafeCallers(): array
+    {
+        $names = [];
+        foreach (json_decode($this->ReadPropertyString('Whitelist'), true) ?: [] as $row) {
+            if (!empty($row['Active']) && (int) ($row['ConditionID'] ?? 0) <= 0 && $this->mayOpenWithoutCondition($row)) {
+                $name = trim((string) ($row['Name'] ?? ''));
+                $names[] = $name !== '' ? $name : $this->maskNumber($this->normalizeNumber((string) ($row['Number'] ?? '')));
+            }
+        }
+        return $names;
+    }
+
+    /**
+     * Einmalig nach dem Update: Bestehende Einträge ohne Bedingung behalten ihr Verhalten,
+     * bekommen aber sichtbar den Haken "Ohne Bedingung öffnen (unsicher)".
+     */
+    private function migrateConditions(): bool
+    {
+        $unsafe = $this->unsafeCallers();
+        $rows = json_decode($this->ReadPropertyString('Whitelist'), true) ?: [];
+        $changed = false;
+        foreach ($rows as $index => $row) {
+            if (!array_key_exists('NoCondition', $row)) {
+                $rows[$index]['NoCondition'] = (int) ($row['ConditionID'] ?? 0) <= 0;
+                $changed = true;
+            }
+        }
+        if ($changed) {
+            IPS_SetProperty($this->InstanceID, 'Whitelist', json_encode($rows));
+        }
+        $this->WriteAttributeBoolean('ConditionMigrated', true);
+        if (count($unsafe) > 0) {
+            $text = 'UNSICHER: Öffnen per Anruf ohne Bedingung möglich für: ' . implode(', ', $unsafe) . '. Bitte im Formular unter "Anruf" eine Bedingung wählen.';
+            $this->addLog('Sicherheit', $text);
+            $this->LogMessage($text, KL_WARNING);
+        }
+        return $changed;
+    }
+
+    // ------------------------------------------------------------------
+    // PIN für die Visualisierung
+    // ------------------------------------------------------------------
+
+    private function pinActive(): bool
+    {
+        return $this->ReadAttributeString('PinHash') !== '';
+    }
+
+    private function pinInfo(): string
+    {
+        return $this->pinActive()
+            ? 'PIN ist gesetzt: Öffnen und Lüftung in der Visualisierung nur mit PIN.'
+            : 'Keine PIN gesetzt: Jeder mit Zugriff auf die Visualisierung kann das Tor öffnen.';
+    }
+
+    private function setPin($value): void
+    {
+        if (!$this->formAllowed($value, true)) {
+            return;
+        }
+        $pin = (string) $this->formValue($value);
+        if (!preg_match('/^\d{4,12}$/D', $pin)) {
+            $this->formMessage('Die PIN muss aus 4 bis 12 Ziffern bestehen. Empfohlen sind mindestens 6.');
+            return;
+        }
+        $this->WriteAttributeString('PinHash', password_hash($pin, PASSWORD_DEFAULT));
+        $this->WriteAttributeString('PinState', '{}');
+        $this->UpdateFormField('NewPin', 'value', '');
+        $this->UpdateFormField('PinInfo', 'caption', $this->pinInfo());
+        $this->addLog('Formular', 'PIN für die Visualisierung gesetzt');
+        $this->updateTile();
+        $this->formMessage('PIN gespeichert. Eine bestehende PIN-Sperre ist aufgehoben.');
+    }
+
+    /** Öffnen oder Lüftung aus der Kachel, $value = {"c": Befehl, "p": PIN}. */
+    private function openWithPin(string $value): void
+    {
+        $data = json_decode($value, true);
+        $command = is_array($data) ? (int) ($data['c'] ?? 0) : 0;
+        if (!in_array($command, [self::CMD_OPEN, self::CMD_VENT], true)) {
+            return;
+        }
+        if ($this->pinActive()) {
+            $error = $this->checkPin(is_scalar($data['p'] ?? null) ? (string) $data['p'] : '');
+            if ($error !== null) {
+                $this->tileNotice($error);
+                return;
+            }
+        }
+        $this->runCommand($command, 'Visualisierung');
+    }
+
+    /** Prüft die PIN, zählt Fehlversuche und sperrt. Liefert den Fehlertext oder null. */
+    private function checkPin(string $pin): ?string
+    {
+        // Eigene Semaphore, damit Fehlversuche nie eine laufende Impulsfolge verzögern
+        $semaphore = 'GAR_PIN_' . $this->InstanceID;
+        if (!IPS_SemaphoreEnter($semaphore, 1000)) {
+            return 'Bitte noch einmal versuchen';
+        }
+        try {
+            $now = time();
+            $state = json_decode($this->ReadAttributeString('PinState'), true) ?: [];
+            if ($now - ($state['last'] ?? 0) > 86400) {
+                $state = [];
+            }
+            $wait = ($state['until'] ?? 0) - $now;
+            if ($wait > 0) {
+                return 'PIN gesperrt, noch ' . (int) ceil($wait / 60) . ' min';
+            }
+            if (password_verify($pin, $this->ReadAttributeString('PinHash'))) {
+                $this->WriteAttributeString('PinState', '{}');
+                return null;
+            }
+            $fails = ($state['fails'] ?? 0) + 1;
+            $level = $state['level'] ?? 0;
+            $locked = $fails >= self::PIN_MAX_FAILS;
+            $seconds = self::PIN_LOCK_STEPS[min($level, count(self::PIN_LOCK_STEPS) - 1)];
+            $this->WriteAttributeString('PinState', json_encode([
+                'fails' => $locked ? 0 : $fails,
+                'level' => $locked ? $level + 1 : $level,
+                'until' => $locked ? $now + $seconds : 0,
+                'last'  => $now,
+            ]));
+        } finally {
+            IPS_SemaphoreLeave($semaphore);
+        }
+        if (!$locked) {
+            $this->addLog('Visualisierung', 'Falsche PIN (' . $fails . ' von ' . self::PIN_MAX_FAILS . ')');
+            return 'PIN falsch';
+        }
+        $minutes = (int) ($seconds / 60);
+        $this->addLog('Visualisierung', 'Falsche PIN, Öffnen in der Visualisierung für ' . $minutes . ' Minuten gesperrt');
+        $this->notify('Garage: PIN gesperrt', self::PIN_MAX_FAILS . ' falsche PIN-Eingaben in der Visualisierung. Öffnen dort für ' . $minutes . ' Minuten gesperrt.', 'NotifySecondFactor', 1);
+        return 'PIN gesperrt, noch ' . $minutes . ' min';
+    }
+
+    /** Kurzer Hinweis in der Kachel. */
+    private function tileNotice(string $text): void
+    {
+        @$this->UpdateVisualizationValue(json_encode(['notice' => $text]));
+    }
+
+    // ------------------------------------------------------------------
+    // Schutz der Formular-Aktionen
+    // ------------------------------------------------------------------
+
+    /** Zufälliger Schlüssel, den nur das Konfigurationsformular kennt. */
+    private function formKey(): string
+    {
+        $key = $this->GetBuffer('FormKey');
+        if ($key === '') {
+            $key = bin2hex(random_bytes(16));
+            $this->SetBuffer('FormKey', $key);
+        }
+        return $key;
+    }
+
+    /** Wert einer Formular-Aktion: {"k": Schlüssel, "v": Wert} oder direkt der Wert. */
+    private function formValue($value)
+    {
+        $data = is_string($value) ? json_decode($value, true) : null;
+        return is_array($data) ? ($data['v'] ?? '') : $value;
+    }
+
+    /**
+     * Aktionen, die das Tor bewegen oder Schutzfunktionen ändern, sind bei gesetzter PIN
+     * ($always: immer) nur aus dem Konfigurationsformular erlaubt.
+     */
+    private function formAllowed($value, bool $always = false): bool
+    {
+        if (!$always && !$this->pinActive()) {
+            return true;
+        }
+        $data = is_string($value) ? json_decode($value, true) : null;
+        $key = $this->GetBuffer('FormKey');
+        if ($key !== '' && is_array($data) && is_string($data['k'] ?? null) && hash_equals($key, $data['k'])) {
+            return true;
+        }
+        $this->SendDebug('Formular', 'Aktion ohne gültigen Formularschlüssel abgelehnt', 0);
+        $this->formMessage('Bitte das Formular schließen, neu öffnen und noch einmal versuchen.');
+        return false;
     }
 
     private function logSize(): int
@@ -1690,7 +2139,7 @@ class Garagentor extends IPSModule
 
     private function renderLog(): void
     {
-        $log = array_slice(json_decode($this->ReadAttributeString('Log'), true) ?: [], 0, $this->logSize());
+        $log = array_slice($this->recentLog(json_decode($this->ReadAttributeString('Log'), true) ?: []), 0, $this->logSize());
         $html = '<table style="width:100%;border-collapse:collapse;font-size:0.9em">';
         $html .= '<tr><th style="text-align:left">Zeit</th><th style="text-align:left">Quelle</th><th style="text-align:left">Ereignis</th></tr>';
         foreach ($log as $row) {
@@ -1720,6 +2169,7 @@ class Garagentor extends IPSModule
             'statusText' => self::STATE_NAMES[$state] ?? '?',
             'position'   => (int) round($this->currentPosition()),
             'safe'       => (bool) $this->GetValue('StateSafe'),
+            'pin'        => $this->pinActive(),
             'call'       => (bool) $this->GetValue('CallControl'),
             'alexa'      => (bool) $this->GetValue('AlexaActive'),
             'callClose'  => (bool) $this->GetValue('CallCloseActive'),
@@ -1831,10 +2281,10 @@ class Garagentor extends IPSModule
             http_response_code(404);
             return;
         }
-        $remote = $_SERVER['REMOTE_ADDR'] ?? '?';
+        $remote = $this->hookSender();
 
-        // Sperre nach Fehlversuchen
-        if (time() < $this->ReadAttributeInteger('HookLockUntil')) {
+        // Sperre nach Fehlversuchen, je Absender
+        if (($this->hookSenders()[$this->hookSenderKey($remote)]['until'] ?? 0) > time()) {
             http_response_code(429);
             echo 'Gesperrt';
             return;
@@ -1864,7 +2314,7 @@ class Garagentor extends IPSModule
             http_response_code(401);
             return;
         }
-        $this->WriteAttributeString('HookFails', '[]');
+        $this->hookSucceeded($remote);
 
         // Zonenfilter
         $zone = trim($this->ReadPropertyString('GeofenceZone'));
@@ -1906,20 +2356,116 @@ class Garagentor extends IPSModule
         echo 'OK';
     }
 
+    /**
+     * Adresse des Absenders. Über Symcon Connect kommt die Anfrage vom eigenen Rechner, der
+     * echte Absender steht dann als letzter Eintrag in X-Forwarded-For. Bei direkten
+     * Zugriffen wird die Kopfzeile ignoriert, weil der Absender sie frei wählen kann.
+     */
+    private function hookSender(): string
+    {
+        $remote = (string) ($_SERVER['REMOTE_ADDR'] ?? '');
+        $forwarded = trim((string) ($_SERVER['HTTP_X_FORWARDED_FOR'] ?? ''));
+        if ($forwarded !== '' && preg_match('/^(::ffff:)?127\.|^::1$/i', $remote)) {
+            $parts = explode(',', $forwarded);
+            $last = trim((string) end($parts));
+            return filter_var($last, FILTER_VALIDATE_IP) !== false ? $last : 'unbekannt';
+        }
+        return filter_var($remote, FILTER_VALIDATE_IP) !== false ? $remote : 'unbekannt';
+    }
+
+    /** IPv6-Anschlüsse haben sehr viele Adressen, deshalb zählt dort das /64-Netz. */
+    private function hookSenderKey(string $address): string
+    {
+        $binary = filter_var($address, FILTER_VALIDATE_IP) !== false ? inet_pton($address) : false;
+        if ($binary === false) {
+            return $address;
+        }
+        if (strlen($binary) === 16) {
+            if (strpos($binary, str_repeat("\0", 10) . "\xff\xff") === 0) {
+                return inet_ntop(substr($binary, 12)); // IPv4 in IPv6-Schreibweise
+            }
+            return inet_ntop(substr($binary, 0, 8) . str_repeat("\0", 8)) . '/64';
+        }
+        return inet_ntop($binary);
+    }
+
+    /** Gespeicherte Absender mit Fehlversuchen, ohne abgelaufene Einträge. */
+    private function hookSenders(): array
+    {
+        $now = time();
+        $senders = [];
+        foreach (json_decode($this->ReadAttributeString('HookSenders'), true) ?: [] as $key => $entry) {
+            $entry['fails'] = array_values(array_filter($entry['fails'], function ($t) use ($now) {
+                return $now - $t < self::HOOK_WINDOW;
+            }));
+            if (count($entry['fails']) > 0 || $entry['until'] > $now) {
+                $senders[$key] = $entry;
+            }
+        }
+        return $senders;
+    }
+
+    private function hookSucceeded(string $remote): void
+    {
+        $key = $this->hookSenderKey($remote);
+        if (!isset($this->hookSenders()[$key])) {
+            return;
+        }
+        $semaphore = 'GAR_HOOK_' . $this->InstanceID;
+        $entered = IPS_SemaphoreEnter($semaphore, 1000);
+        $senders = $this->hookSenders();
+        unset($senders[$key]);
+        $this->WriteAttributeString('HookSenders', json_encode($senders, JSON_FORCE_OBJECT));
+        if ($entered) {
+            IPS_SemaphoreLeave($semaphore);
+        }
+    }
+
     private function hookFailed(string $remote): void
     {
         $now = time();
-        $fails = array_values(array_filter(json_decode($this->ReadAttributeString('HookFails'), true) ?: [], function ($t) use ($now) {
-            return $now - $t < 900;
-        }));
-        $fails[] = $now;
-        $this->WriteAttributeString('HookFails', json_encode($fails));
-        $this->addLog('Geofence', 'Fehlgeschlagene Anmeldung von ' . $remote);
-        if (count($fails) >= 5) {
-            $this->WriteAttributeInteger('HookLockUntil', $now + 900);
-            $this->WriteAttributeString('HookFails', '[]');
-            $this->addLog('Geofence', 'Webhook nach 5 Fehlversuchen für 15 Minuten gesperrt');
-            $this->notify('Garage: Webhook gesperrt', '5 fehlgeschlagene Anmeldungen am Geofence-Webhook (zuletzt von ' . $remote . '). Gesperrt für 15 Minuten.', 'NotifySecondFactor', 1);
+        $key = $this->hookSenderKey($remote);
+        $semaphore = 'GAR_HOOK_' . $this->InstanceID;
+        $entered = IPS_SemaphoreEnter($semaphore, 1000);
+        $senders = $this->hookSenders();
+        $entry = $senders[$key] ?? ['fails' => [], 'until' => 0];
+        $isNew = !isset($senders[$key]);
+        $wasFull = count($senders) >= self::HOOK_MAX_SENDERS;
+        $entry['fails'][] = $now;
+        $locked = count($entry['fails']) >= self::HOOK_MAX_FAILS;
+        if ($locked) {
+            $entry = ['fails' => [], 'until' => $now + self::HOOK_WINDOW];
+        }
+        unset($senders[$key]);
+        $senders[$key] = $entry; // zuletzt aktive Absender stehen hinten
+        while (count($senders) > self::HOOK_MAX_SENDERS) {
+            // Zuerst den ältesten nicht gesperrten Absender verwerfen, sonst den ältesten
+            $drop = array_key_first($senders);
+            foreach ($senders as $candidate => $other) {
+                if ($other['until'] <= $now && (string) $candidate !== $key) {
+                    $drop = $candidate;
+                    break;
+                }
+            }
+            unset($senders[$drop]);
+        }
+        $this->WriteAttributeString('HookSenders', json_encode($senders, JSON_FORCE_OBJECT));
+        if ($entered) {
+            IPS_SemaphoreLeave($semaphore);
+        }
+
+        // Protokoll und Meldungen begrenzen, damit viele Absender sie nicht überfluten
+        if ($isNew && !$wasFull) {
+            $this->addLog('Geofence', 'Fehlgeschlagene Anmeldung von ' . $remote);
+        }
+        if ($locked) {
+            if (!$wasFull) {
+                $this->addLog('Geofence', 'Absender ' . $remote . ' nach ' . self::HOOK_MAX_FAILS . ' Fehlversuchen für 15 Minuten gesperrt');
+            }
+            if ($now - $this->ReadAttributeInteger('HookNotified') >= self::HOOK_WINDOW) {
+                $this->WriteAttributeInteger('HookNotified', $now);
+                $this->notify('Garage: Absender gesperrt', self::HOOK_MAX_FAILS . ' fehlgeschlagene Anmeldungen am Geofence-Webhook von ' . $remote . '. Dieser Absender ist für 15 Minuten gesperrt.', 'NotifySecondFactor', 1);
+            }
         }
     }
 

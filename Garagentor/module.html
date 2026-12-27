@@ -16,6 +16,9 @@
     .gar-call { border-radius: 12px; padding: 4px 10px; }
     .gar-call.on { border-color: var(--gar-accent); color: var(--gar-accent); }
     .gar-warn { color: #e04040; }
+    .gar-pin { display: none; grid-template-columns: 2fr 1fr 1fr; gap: 6px; }
+    .gar-pin input { min-width: 0; border: 1px solid var(--gar-accent); background: transparent; color: var(--gar-text); border-radius: 8px; padding: 8px; font: inherit; }
+    .gar-notice { min-height: 0; }
     .gar-switches { display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px; }
 </style>
 <div class="gar">
@@ -39,11 +42,17 @@
         </div>
     </div>
     <div class="gar-buttons">
-        <button class="gar-btn" onclick="requestAction('Control', 1)">Öffnen</button>
+        <button class="gar-btn" onclick="garOpen(1)">Öffnen</button>
         <button class="gar-btn" onclick="requestAction('Control', 2)">Schließen</button>
         <button class="gar-btn" onclick="requestAction('Control', 3)">Stopp</button>
-        <button class="gar-btn" onclick="requestAction('Control', 4)">Lüftung</button>
+        <button class="gar-btn" onclick="garOpen(4)">Lüftung</button>
     </div>
+    <form class="gar-pin" id="gar-pin" onsubmit="return garPinSend()">
+        <input id="gar-pin-input" type="password" inputmode="numeric" autocomplete="off" maxlength="12" placeholder="PIN" aria-label="PIN">
+        <button class="gar-btn" type="submit" id="gar-pin-ok">OK</button>
+        <button class="gar-btn" type="button" onclick="garPinClose()">Abbrechen</button>
+    </form>
+    <div class="gar-sub gar-warn gar-notice" id="gar-notice"></div>
     <div class="gar-row">
         <span id="gar-nearby" class="gar-sub"></span>
         <div id="gar-climate" class="gar-sub"></div>
@@ -60,6 +69,36 @@
     var garSwitch = { CallControl: false, CallCloseActive: false, AlexaActive: false, VentPlanActive: false, HumAutoActive: false };
     var garColors = ['#2ea043', '#e3a008', '#e04040', '#e3a008', '#f07020', '#3399ff', '#888888', '#e04040'];
 
+    var garPinActive = false, garPinCommand = 0, garNoticeTimer = null;
+
+    // Öffnen und Lüftung: bei gesetzter PIN zuerst die PIN abfragen
+    function garOpen(command) {
+        if (!garPinActive) {
+            requestAction('Control', command);
+            return;
+        }
+        garPinCommand = command;
+        document.getElementById('gar-pin-ok').textContent = (command === 4) ? 'Lüftung' : 'Öffnen';
+        document.getElementById('gar-pin').style.display = 'grid';
+        var input = document.getElementById('gar-pin-input');
+        input.value = '';
+        input.focus();
+    }
+
+    function garPinClose() {
+        document.getElementById('gar-pin-input').value = '';
+        document.getElementById('gar-pin').style.display = 'none';
+    }
+
+    function garPinSend() {
+        var pin = document.getElementById('gar-pin-input').value;
+        garPinClose();
+        if (pin !== '') {
+            requestAction('OpenPin', JSON.stringify({ c: garPinCommand, p: pin }));
+        }
+        return false;
+    }
+
     function garToggle(ident) {
         requestAction(ident, !garSwitch[ident]);
     }
@@ -73,6 +112,17 @@
 
     function handleMessage(data) {
         var d = (typeof data === 'string') ? JSON.parse(data) : data;
+        if (d.notice !== undefined) {
+            document.getElementById('gar-notice').textContent = d.notice;
+            clearTimeout(garNoticeTimer);
+            garNoticeTimer = setTimeout(function () { document.getElementById('gar-notice').textContent = ''; }, 6000);
+        }
+        if (d.pin !== undefined) {
+            garPinActive = !!d.pin;
+            if (!garPinActive) {
+                garPinClose();
+            }
+        }
         if (d.statusText !== undefined) {
             var el = document.getElementById('gar-status');
             el.textContent = d.statusText;

@@ -169,7 +169,15 @@
         {
             "type": "ExpansionPanel",
             "caption": "Anruf (FRITZ!Box-Anrufmonitor)",
+            "expanded": "%UNSAFE_VISIBLE%",
             "items": [
+                {
+                    "type": "Label",
+                    "caption": "%UNSAFE%",
+                    "bold": true,
+                    "color": 13369344,
+                    "visible": "%UNSAFE_VISIBLE%"
+                },
                 {
                     "type": "Label",
                     "caption": "Anrufmonitor einmalig aktivieren: an einem Telefon der FRITZ!Box #96*5* wählen."
@@ -199,7 +207,7 @@
                 {
                     "type": "List",
                     "name": "Whitelist",
-                    "caption": "Freigegebene Rufnummern (Zeitfenster leer = immer, Bedingung leer = ohne Geofence)",
+                    "caption": "Freigegebene Rufnummern (Zeitfenster leer = immer, ohne Bedingung öffnet eine Nummer nur mit Haken bei \"unsicher\")",
                     "rowCount": 6,
                     "add": true,
                     "delete": true,
@@ -265,6 +273,15 @@
                             "add": 0,
                             "edit": {
                                 "type": "SelectVariable"
+                            }
+                        },
+                        {
+                            "caption": "Ohne Bedingung öffnen (unsicher)",
+                            "name": "NoCondition",
+                            "width": "270px",
+                            "add": false,
+                            "edit": {
+                                "type": "CheckBox"
                             }
                         }
                     ]
@@ -401,6 +418,14 @@
                     "caption": "Einträge im Ereignisprotokoll",
                     "minimum": 5,
                     "maximum": 500
+                },
+                {
+                    "type": "NumberSpinner",
+                    "name": "LogDays",
+                    "caption": "Protokolleinträge löschen nach",
+                    "suffix": "Tagen",
+                    "minimum": 1,
+                    "maximum": 365
                 }
             ]
         },
@@ -957,7 +982,7 @@
                 {
                     "type": "CheckBox",
                     "name": "NotifySecondFactor",
-                    "caption": "Sicherheit: Anruf durch Bedingung blockiert, Webhook-Fehlversuche"
+                    "caption": "Sicherheit: Anruf durch Bedingung blockiert, Webhook-Fehlversuche, falsche PIN"
                 },
                 {
                     "type": "CheckBox",
@@ -1003,7 +1028,7 @@
                 {
                     "type": "Button",
                     "caption": "Einzelimpuls",
-                    "onClick": "IPS_RequestAction($id, 'TestImpulse', 0);"
+                    "onClick": "IPS_RequestAction($id, 'TestImpulse', json_encode(['k' => '%FORMKEY%']));"
                 }
             ]
         },
@@ -1022,17 +1047,70 @@
                 {
                     "type": "Button",
                     "caption": "Laufzeit Zu messen (Tor muss ganz offen sein)",
-                    "onClick": "IPS_RequestAction($id, 'LearnClose', 0);"
+                    "onClick": "IPS_RequestAction($id, 'LearnClose', json_encode(['k' => '%FORMKEY%']));"
                 },
                 {
                     "type": "Button",
                     "caption": "Laufzeit Auf messen (Tor muss zu sein)",
-                    "onClick": "IPS_RequestAction($id, 'LearnOpenStart', 0);"
+                    "onClick": "IPS_RequestAction($id, 'LearnOpenStart', json_encode(['k' => '%FORMKEY%']));"
                 },
                 {
                     "type": "Button",
                     "caption": "Endlage erreicht",
                     "onClick": "IPS_RequestAction($id, 'LearnStop', 0);"
+                }
+            ]
+        },
+        {
+            "type": "Label",
+            "caption": "PIN zum Öffnen in der Visualisierung (optional, 4 bis 12 Ziffern, empfohlen mindestens 6)"
+        },
+        {
+            "type": "Label",
+            "name": "PinInfo",
+            "caption": "%PIN%"
+        },
+        {
+            "type": "RowLayout",
+            "items": [
+                {
+                    "type": "PasswordTextBox",
+                    "name": "NewPin",
+                    "caption": "Neue PIN"
+                },
+                {
+                    "type": "Button",
+                    "caption": "PIN speichern",
+                    "onClick": "IPS_RequestAction($id, 'PinSet', json_encode(['k' => '%FORMKEY%', 'v' => $NewPin]));"
+                },
+                {
+                    "type": "Button",
+                    "caption": "PIN löschen",
+                    "onClick": "IPS_RequestAction($id, 'PinClear', json_encode(['k' => '%FORMKEY%']));"
+                }
+            ]
+        },
+        {
+            "type": "Label",
+            "caption": "Neue Rufnummer anlernen (zeigt fremde Nummern 10 Minuten lang vollständig)"
+        },
+        {
+            "type": "Label",
+            "name": "TeachInfo",
+            "caption": "%TEACH%"
+        },
+        {
+            "type": "RowLayout",
+            "items": [
+                {
+                    "type": "Button",
+                    "caption": "Anlernmodus starten",
+                    "onClick": "IPS_RequestAction($id, 'TeachStart', json_encode(['k' => '%FORMKEY%']));"
+                },
+                {
+                    "type": "Button",
+                    "caption": "Anlernmodus beenden",
+                    "onClick": "IPS_RequestAction($id, 'TeachStop', 0);"
                 }
             ]
         },
@@ -1051,7 +1129,7 @@
                 {
                     "type": "Button",
                     "caption": "Testanruf auswerten (öffnet wirklich!)",
-                    "onClick": "IPS_RequestAction($id, 'TestCall', $TestCaller);"
+                    "onClick": "IPS_RequestAction($id, 'TestCall', json_encode(['k' => '%FORMKEY%', 'v' => $TestCaller]));"
                 }
             ]
         },
@@ -1084,7 +1162,7 @@
                 {
                     "type": "Button",
                     "caption": "Status setzen",
-                    "onClick": "IPS_RequestAction($id, 'SetState', $ManualState);"
+                    "onClick": "IPS_RequestAction($id, 'SetState', json_encode(['k' => '%FORMKEY%', 'v' => $ManualState]));"
                 },
                 {
                     "type": "Button",

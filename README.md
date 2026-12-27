@@ -2,13 +2,13 @@
 
 Steuert ein Garagentor über einen HomeMatic-Schaltaktor (Impuls auf den Schalteingang des Antriebs), führt den Torzustand nach, öffnet bei Anrufen freigegebener Rufnummern über den FRITZ!Box-Anrufmonitor und fährt eine Lüftungsposition über die Laufzeit an.
 
-Autor: Zerfasm · Version 1.6.3
+Autor: Zerfasm · Version 1.6.4
 
 Ausgelegt für: IP-Symcon 9, RaspberryMatic, HM-LC-Sw1-Pl-CT-R1, HomeMatic-Fensterkontakt, HM-PB-6-WM55. Mindestens IP-Symcon 7.1 (wegen der eigenen Kachel).
 
 ## Installation
 
-**Variante A, Ordner kopieren:** Den Ordner `SymconGarage` in das Modulverzeichnis von Symcon kopieren (Linux/Raspberry Pi: `/var/lib/symcon/modules/`, Windows: `C:\ProgramData\Symcon\modules\`) und den Symcon-Dienst neu starten.
+**Variante A, Ordner kopieren:** Im Modulverzeichnis von Symcon einen Ordner `SymconGarage` anlegen und den Inhalt der ZIP-Datei hineinkopieren, sodass `library.json` direkt darin liegt (Linux/Raspberry Pi: `/var/lib/symcon/modules/`, Windows: `C:\ProgramData\Symcon\modules\`) und den Symcon-Dienst neu starten.
 
 **Variante B, Git:** Den Ordner in ein Git-Repository legen und in der Konsole unter *Kern-Instanzen > Modules* (Modulverwaltung) mit der Repository-URL hinzufügen.
 
@@ -36,9 +36,25 @@ Mit dem Modul [Echo Remote](https://symcon.de/en/module-store/fonzo-ipsymconecho
 
 Das Modul bringt eine eigene Kachel für die Kachel-Visualisierung mit. Sie zeigt das Tor mit der geschätzten Position, den Status, den letzten Anruf und den Geofence-Status. Sie hat Buttons für Öffnen, Schließen, Stopp und Lüftung und die Schalter *Anrufsteuerung*, *Anruf schließt*, *Alexa*, *Lüftungsplan* und (wenn Sensoren gewählt sind) *Feuchte-Automatik*. Die Schalter gibt es auch als Variablen, also auch für eigene Skripte und Automationen. Dafür in der Kachel-Visualisierung einfach die Garagentor-Instanz hinzufügen.
 
+### PIN zum Öffnen (optional)
+
+Unten im Formular kannst du eine PIN setzen (4 bis 12 Ziffern, empfohlen mindestens 6). Dann gilt in der Visualisierung:
+
+- *Öffnen* und *Lüftung* fragen in der Kachel nach der PIN. *Schließen* und *Stopp* gehen weiter ohne PIN.
+- Nach 5 falschen Eingaben ist das Öffnen in der Visualisierung für 5 Minuten gesperrt, bei weiteren Fehlversuchen für 15 und dann jeweils 60 Minuten. Du bekommst eine Meldung (Ereignis *Sicherheit*). Taster, Anruf und die Buttons im Formular gehen weiter.
+- Die PIN wird nur als Hash gespeichert und lässt sich nicht anzeigen. Hast du sie vergessen, setze im Formular eine neue. Das hebt auch eine Sperre auf.
+- Die Variable *Steuerung* öffnet dann nicht mehr direkt, weil sie keine PIN abfragen kann. Das gilt auch für Skripte oder Sprachassistenten, die diese Variable schalten. Eigene Skripte benutzen stattdessen `GAR_Open($id)` und `GAR_Ventilate($id)`.
+- Die Schalter der Kachel (zum Beispiel *Lüftungsplan* und *Anrufsteuerung*) brauchen keine PIN.
+
+Die PIN ergänzt das Passwort der Visualisierung, sie ersetzt es nicht.
+
 ## Geofence als zusätzliche Bedingung (optional)
 
-Pro freigegebener Rufnummer kann in der Spalte *Bedingung* eine beliebige Variable gewählt werden. Der Anruf öffnet dann nur, wenn diese Variable `true` ist. Lässt du die Spalte leer, öffnet der Anruf wie bisher. Taster, Kachel und Skripte funktionieren immer, auch ohne Geofence.
+Pro freigegebener Rufnummer kann in der Spalte *Bedingung* eine beliebige Variable gewählt werden. Der Anruf öffnet dann nur, wenn diese Variable `true` ist. Ist die Spalte leer, öffnet der Anruf nicht. Mit dem Haken *Ohne Bedingung öffnen (unsicher)* kannst du das pro Nummer erlauben. Weil sich Rufnummern fälschen lassen, ist der Haken ab Werk aus.
+
+Einträge aus Versionen vor 1.6.4 ohne Bedingung funktionieren nach dem Update weiter. Das Modul setzt bei ihnen einmalig den Haken, zeigt im Formular unter *Anruf* einen roten Hinweis und schreibt einmal eine Warnung ins Protokoll.
+
+ Taster, Kachel und Skripte funktionieren immer, auch ohne Geofence.
 
 Das Modul hat dafür einen eigenen, abgesicherten Webhook, damit deine Alarmanlage unberührt bleibt:
 
@@ -50,7 +66,7 @@ Das Modul hat dafür einen eigenen, abgesicherten Webhook, damit deine Alarmanla
 So ist der Webhook abgesichert:
 - Basic-Auth ist Pflicht. Ohne Passwort mit mindestens 12 Zeichen nimmt der Webhook nichts an. Der Vergleich ist zeitkonstant (`hash_equals`).
 - Ein zusätzlicher geheimer Token in der URL ist möglich.
-- Nach 5 Fehlversuchen in 15 Minuten wird der Webhook für 15 Minuten gesperrt, mit Meldung an dich.
+- Nach 5 Fehlversuchen in 15 Minuten wird dieser Absender für 15 Minuten gesperrt, mit Meldung an dich (höchstens eine Meldung in 15 Minuten). Andere Absender, also auch deine Handys in einem anderen Netz, sind davon nicht betroffen. Gespeichert werden höchstens 50 Absender.
 - Wenn ein Zonenname eingetragen ist, werden nur Meldungen für diese Zone angenommen.
 - Meldungen mit einem Zeitstempel älter als 10 Minuten werden verworfen. Das schützt gegen wiederholte, mitgeschnittene Anfragen.
 - „In der Nähe“ kann sich nach einer einstellbaren Zeit automatisch zurücksetzen, falls ein „Verlassen“ verloren geht.
@@ -135,17 +151,25 @@ Wird das Tor per Handsender oder Wandtaster bewegt, erkennt das Modul das am Sen
 
 Hinweis zur Lüftung: Liegt die Lüftungsposition so tief, dass der Kontakt noch „zu“ meldet, merkt sich das Modul das. Ein Neustart, „Übernehmen“ im Formular oder ein Neuverbinden der FRITZ!Box setzt den Status dann nicht mehr fälschlich auf „Geschlossen“. Ändert sich der Status beim Neustart wegen des Kontakts, steht das im Ereignisprotokoll.
 
+## Datenschutz
+
+- Fremde Rufnummern erscheinen in *Letzter Anrufer*, im Ereignisprotokoll, in Benachrichtigungen und in der Debug-Ausgabe des Moduls nur mit den letzten 3 Ziffern, zum Beispiel `***567`. Bei freigegebenen Nummern steht nur der Name.
+- Beim Update auf 1.6.4 werden bereits gespeicherte Nummern im Ereignisprotokoll und in *Letzter Anrufer* einmalig verdeckt. Schon verschickte Nachrichten und Werte in einem Symcon-Archiv kann das Modul nicht ändern.
+- Protokolleinträge werden nach einer einstellbaren Zeit gelöscht (*Überwachung > Protokolleinträge löschen nach*, Standard 30 Tage). *Letzter Anrufer* wird nach derselben Zeit geleert.
+- **Neue Nummer anlernen:** Unten im Formular *Anlernmodus starten* und mit dem neuen Telefon die Garagen-Rufnummer anrufen. Die volle Nummer steht dann 10 Minuten lang im Formular und in *Letzter Anrufer*, nicht aber im Protokoll oder in Nachrichten. Danach verdeckt das Modul sie wieder.
+- Die Debug-Ausgabe des übergeordneten *Client Socket* gehört zu Symcon und zeigt die Rohdaten der FRITZ!Box.
+
 ## Sicherheit
 
 - Nur Anrufe auf die Garagen-Rufnummer zählen. Unterdrückte und unbekannte Nummern werden nie akzeptiert.
 - Standardmäßig **öffnet ein Anruf nur**. Optional: Mit dem Schalter *Anruf darf schließen* (Kachel oder Variable) und der Spalte *Darf schließen* schließt ein Anruf das offene Tor (auch aus Lüftung oder Gestoppt), aber nur für die Nummern, bei denen das angehakt ist. Jede Schließung per Anruf wird gemeldet, die Lichtschranke sichert weiter ab. Wenn der Status unbekannt ist oder eine Störung vorliegt, passiert per Anruf nichts.
 - Zwischen zwei Öffnungen per Anruf liegen mindestens 60 s. Nach 5 Öffnungen pro Stunde wird die Anrufsteuerung gesperrt und du bekommst eine Meldung. Beide Werte sind einstellbar.
 - Die Variable *Anrufsteuerung aktiv* sperrt alle Anrufe, z. B. im Urlaub.
-- Hinweis: Rufnummern lassen sich fälschen. Halte die Garagen-Rufnummer geheim, lass dir jede Öffnung melden und nutze bei Bedarf den Geofence als zweiten Faktor.
+- Hinweis: Rufnummern lassen sich fälschen. Deshalb öffnen neue Einträge nur zusammen mit einer Bedingung, zum Beispiel dem Geofence. Halte die Garagen-Rufnummer geheim und lass dir jede Öffnung melden.
 
 ## Variablen
 
-Status, Steuerung (Öffnen/Schließen/Stopp/Lüftung), Position (geschätzt, %), Status verlässlich, Kontakt Garagentor (Zu/Nicht zu, gespiegelt vom Kontaktsensor), Anrufsteuerung aktiv, Anruf schließt, Alexa aktiv, Lüftungsplan aktiv, Feuchte-Automatik aktiv, Geofence: in der Nähe, Letzter Anrufer, Ereignisprotokoll (Anzahl der Einträge unter „Überwachung“ einstellbar, 5 bis 500, Standard 50).
+Status, Steuerung (Öffnen/Schließen/Stopp/Lüftung), Position (geschätzt, %), Status verlässlich, Kontakt Garagentor (Zu/Nicht zu, gespiegelt vom Kontaktsensor), Anrufsteuerung aktiv, Anruf schließt, Alexa aktiv, Lüftungsplan aktiv, Feuchte-Automatik aktiv, Geofence: in der Nähe, Letzter Anrufer, Ereignisprotokoll (Anzahl der Einträge unter „Überwachung“ einstellbar, 5 bis 500, Standard 50; Löschung nach Tagen, Standard 30).
 
 ## PHP-Befehle
 
