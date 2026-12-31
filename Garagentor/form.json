@@ -44,6 +44,16 @@
                     "caption": "Sensor invertieren (Standard: false/0 = Tor zu)"
                 },
                 {
+                    "type": "SelectVariable",
+                    "name": "SensorBottomID",
+                    "caption": "Optional: zweiter Kontakt ganz unten, meldet nur \"ganz zu\" (STATE)"
+                },
+                {
+                    "type": "CheckBox",
+                    "name": "SensorBottomInvert",
+                    "caption": "Kontakt unten invertieren (Standard: false/0 = ganz zu)"
+                },
+                {
                     "type": "Label",
                     "caption": "Optional: Impuls nur senden, wenn der Aktor erreichbar ist und der Duty Cycle passt."
                 },
@@ -121,7 +131,7 @@
                 {
                     "type": "NumberSpinner",
                     "name": "ConfirmMs",
-                    "caption": "Sensor muss nach Öffnen-Impuls 'nicht zu' melden innerhalb",
+                    "caption": "Sensor muss nach Öffnen-Impuls 'nicht zu' melden innerhalb (Mindestwert, das Modul verlängert bei Bedarf)",
                     "suffix": "ms",
                     "minimum": 1000,
                     "maximum": 60000
@@ -129,14 +139,14 @@
                 {
                     "type": "NumberSpinner",
                     "name": "SensorLeadMs",
-                    "caption": "Nachlauf nach Kontakt 'zu' bis Endlage (wird beim Einlernen gemessen)",
+                    "caption": "Nachlauf nach Kontakt 'zu' bis Endlage (gilt, bis das Modul ihn bei einer Fahrt gelernt hat)",
                     "suffix": "ms",
                     "minimum": 0,
                     "maximum": 30000
                 },
                 {
                     "type": "Label",
-                    "caption": "Die Position wird nur über die Laufzeit bestimmt. Der Kontakt dient als zusätzliche Sicherheit. Einlernen: Buttons unten."
+                    "caption": "Die Position läuft über die Laufzeit und wird am Kontakt richtiggestellt. Wann das Tor am Kontakt vorbeifährt, lernt das Modul bei vollen Fahrten selbst. Laufzeiten einlernen: Buttons unten."
                 }
             ]
         },
@@ -146,11 +156,11 @@
             "items": [
                 {
                     "type": "NumberSpinner",
-                    "name": "VentMs",
-                    "caption": "Fahrzeit bis Lüftungsposition",
-                    "suffix": "ms",
-                    "minimum": 500,
-                    "maximum": 30000
+                    "name": "VentPercent",
+                    "caption": "Lüftungsposition in Prozent der Laufzeit Auf",
+                    "suffix": "%",
+                    "minimum": 1,
+                    "maximum": 50
                 },
                 {
                     "type": "NumberSpinner",
@@ -162,7 +172,7 @@
                 },
                 {
                     "type": "Label",
-                    "caption": "Die Fahrzeit muss so lang sein, dass der Kontaktsensor sicher 'nicht zu' meldet."
+                    "caption": "Die Lüftung läuft über die Zeit. Der Kontakt darf in der Lüftungsposition \"zu\" oder \"nicht zu\" melden."
                 }
             ]
         },
@@ -362,6 +372,152 @@
                                     },
                                     {
                                         "caption": "Einzelimpuls",
+                                        "value": 6
+                                    }
+                                ]
+                            }
+                        }
+                    ]
+                },
+                {
+                    "type": "Label",
+                    "caption": "Handsender (z. B. HM-RC-Sec4-3): je Handsender eine Zeile, je Taste die HomeMatic-Instanz des Kanals wählen. Nicht belegte Tasten leer lassen."
+                },
+                {
+                    "type": "List",
+                    "name": "Remotes",
+                    "caption": "Handsender",
+                    "rowCount": 3,
+                    "add": true,
+                    "delete": true,
+                    "columns": [
+                        {
+                            "caption": "Aktiv",
+                            "name": "Active",
+                            "width": "70px",
+                            "add": true,
+                            "edit": {
+                                "type": "CheckBox"
+                            }
+                        },
+                        {
+                            "caption": "Name",
+                            "name": "Name",
+                            "width": "150px",
+                            "add": "",
+                            "edit": {
+                                "type": "ValidationTextBox"
+                            }
+                        },
+                        {
+                            "caption": "Taste 1 (Kanal 1)",
+                            "name": "Key1",
+                            "width": "auto",
+                            "add": 0,
+                            "edit": {
+                                "type": "SelectInstance"
+                            }
+                        },
+                        {
+                            "caption": "Taste 2 (Kanal 2)",
+                            "name": "Key2",
+                            "width": "200px",
+                            "add": 0,
+                            "edit": {
+                                "type": "SelectInstance"
+                            }
+                        },
+                        {
+                            "caption": "Taste 3 (Kanal 3)",
+                            "name": "Key3",
+                            "width": "200px",
+                            "add": 0,
+                            "edit": {
+                                "type": "SelectInstance"
+                            }
+                        },
+                        {
+                            "caption": "Taste 4 (Kanal 4)",
+                            "name": "Key4",
+                            "width": "200px",
+                            "add": 0,
+                            "edit": {
+                                "type": "SelectInstance"
+                            }
+                        },
+                        {
+                            "caption": "Kurz drücken",
+                            "name": "Short",
+                            "width": "200px",
+                            "add": 6,
+                            "edit": {
+                                "type": "Select",
+                                "options": [
+                                    {
+                                        "caption": "Keine Aktion",
+                                        "value": 0
+                                    },
+                                    {
+                                        "caption": "Öffnen",
+                                        "value": 1
+                                    },
+                                    {
+                                        "caption": "Schließen",
+                                        "value": 2
+                                    },
+                                    {
+                                        "caption": "Stopp",
+                                        "value": 3
+                                    },
+                                    {
+                                        "caption": "Lüftung",
+                                        "value": 4
+                                    },
+                                    {
+                                        "caption": "Umschalten (Auf/Zu/Stopp)",
+                                        "value": 5
+                                    },
+                                    {
+                                        "caption": "Einzelimpuls (Auf/Stopp/Zu/Stopp)",
+                                        "value": 6
+                                    }
+                                ]
+                            }
+                        },
+                        {
+                            "caption": "Lang drücken",
+                            "name": "Long",
+                            "width": "150px",
+                            "add": 4,
+                            "edit": {
+                                "type": "Select",
+                                "options": [
+                                    {
+                                        "caption": "Keine Aktion",
+                                        "value": 0
+                                    },
+                                    {
+                                        "caption": "Öffnen",
+                                        "value": 1
+                                    },
+                                    {
+                                        "caption": "Schließen",
+                                        "value": 2
+                                    },
+                                    {
+                                        "caption": "Stopp",
+                                        "value": 3
+                                    },
+                                    {
+                                        "caption": "Lüftung",
+                                        "value": 4
+                                    },
+                                    {
+                                        "caption": "Umschalten (Auf/Zu/Stopp)",
+                                        "value": 5
+                                    },
+                                    {
+                                        "caption": "Einzelimpuls (Auf/Stopp/Zu/Stopp)",
                                         "value": 6
                                     }
                                 ]

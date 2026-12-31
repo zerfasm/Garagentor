@@ -2,7 +2,7 @@
 
 Steuert ein Garagentor über einen HomeMatic-Schaltaktor (Impuls auf den Schalteingang des Antriebs), führt den Torzustand nach, öffnet bei Anrufen freigegebener Rufnummern über den FRITZ!Box-Anrufmonitor und fährt eine Lüftungsposition über die Laufzeit an.
 
-Autor: Zerfasm · Version 1.6.4
+Autor: Zerfasm · Version 1.6.5
 
 Ausgelegt für: IP-Symcon 9, RaspberryMatic, HM-LC-Sw1-Pl-CT-R1, HomeMatic-Fensterkontakt, HM-PB-6-WM55. Mindestens IP-Symcon 7.1 (wegen der eigenen Kachel).
 
@@ -19,14 +19,28 @@ Danach: *Objekt hinzufügen > Instanz > Garagentor*. Symcon legt dabei automatis
 1. **Anrufmonitor der FRITZ!Box einschalten:** An einem Telefon der FRITZ!Box `#96*5*` wählen. Danach lauscht die Box auf Port 1012.
 2. **Geräte:** Den Schaltaktor-Kanal (HomeMatic-Instanz mit `STATE`) und die `STATE`-Variable des Fensterkontakts wählen. Standard: `false` = Tor zu. Falls es bei dir umgekehrt ist: *Sensor invertieren*.
 3. **Anruf:** IP-Adresse der FRITZ!Box eintragen. Dann die Garagen-Rufnummer eintragen und die freigegebenen Rufnummern in die Liste aufnehmen. Format egal: `+49 171 …`, `0049171…` und `0171…` gelten als gleich.
-4. **Taster:** Für jede Taste des HM-PB-6-WM55 die Variable `PRESS_SHORT` oder `PRESS_LONG` des Kanals wählen und eine Aktion zuordnen. Vorschlag: Taste 1 Öffnen, Taste 2 Schließen, Taste 3 Lüftung, jeweils `PRESS_LONG` = Stopp.
+4. **Taster und Handsender:** Für jede Taste des HM-PB-6-WM55 die Variable `PRESS_SHORT` oder `PRESS_LONG` des Kanals wählen und eine Aktion zuordnen. Vorschlag: Taste 1 Öffnen, Taste 2 Schließen, Taste 3 Lüftung, jeweils `PRESS_LONG` = Stopp. HomeMatic-Handsender kommen in die eigene Liste, siehe *Handsender*.
 5. **Laufzeiten einlernen** (unten im Formular):
-   - Tor ganz öffnen, dann *Laufzeit Zu messen*. Das Tor schließt. Sobald es ganz zu ist, *Endlage erreicht* klicken. Der Kontakt meldet „zu“ schon kurz vor der echten Endlage, deshalb stoppt nur der Button die Messung. Dabei misst das Modul auch den *Nachlauf*, also wie lange das Tor nach „Kontakt zu“ noch fährt.
+   - Tor ganz öffnen, dann *Laufzeit Zu messen*. Das Tor schließt. Sobald es ganz zu ist, *Endlage erreicht* klicken. Der Kontakt meldet „zu“ schon vor der echten Endlage, deshalb stoppt nur der Button die Messung. Dabei misst das Modul auch den *Nachlauf*, also wie lange das Tor nach „Kontakt zu“ noch fährt.
    - Tor schließen, dann *Laufzeit Auf messen*. Sobald das Tor ganz offen steht, *Endlage erreicht* klicken.
    - Die gemessene Zeit gilt sofort und steht danach im Feld *Laufzeit Auf* bzw. *Laufzeit Zu*. Du kannst sie dort auch von Hand anpassen.
-6. **Lüftung:** *Fahrzeit bis Lüftungsposition* einstellen (z. B. 3000 ms) und mit dem Button *Lüftung* testen. Die Zeit muss so lang sein, dass der Fensterkontakt sicher „nicht zu“ meldet.
+6. **Lüftung:** *Lüftungsposition in Prozent der Laufzeit Auf* einstellen (1 bis 50 %) und mit dem Button *Lüftung* testen. 20 % sind bei 22 s Laufzeit 4,4 s Fahrt. Beim Update wird die bisherige Zeit in ms einmalig umgerechnet.
 7. **Aktor-Prüfung (optional):** Unter *Geräte* die Variable `UNREACH` des Aktors wählen (Wartungskanal 0 des Geräts). Ist eine Duty-Cycle-Variable vorhanden, zum Beispiel eine Systemvariable der RaspberryMatic, kann auch sie gewählt werden. Ist der Aktor nicht erreichbar oder der Duty Cycle zu hoch, sendet das Modul keinen Impuls und meldet das sofort.
 8. **Benachrichtigung:** Die gewünschten Kanäle einschalten (Symcon-App über die Kachel-Visualisierung, Telegram, Pushover) und unter *Ereignisse* festlegen, wofür eine Nachricht kommen soll.
+
+## Handsender
+
+Unter *Taster* gibt es die Liste *Handsender*, zum Beispiel für den HM-RC-Sec4-3. Den Handsender zuerst an der Zentrale anlernen und in Symcon anlegen. Dann je Handsender eine Zeile:
+
+- **Name:** frei wählbar, er steht im Ereignisprotokoll („Handsender …, Taste 2 kurz“).
+- **Taste 1 bis 4:** die HomeMatic-Instanz des jeweiligen Kanals. Leere Felder sind nicht belegt.
+- **Kurz drücken:** Standard *Einzelimpuls*. Er fährt auf oder zu, stoppt eine laufende Fahrt und fährt danach in die Gegenrichtung.
+- **Lang drücken:** Standard *Lüftung*. Gehalten zählt das als ein Druck. Steht das Tor offen, fährt es dafür zuerst ganz zu.
+- **Aktiv:** Haken entfernen und *Übernehmen*, um einen verlorenen Handsender für dieses Modul zu sperren. Danach auch an der Zentrale ablernen.
+
+Drücken zwei Handsender innerhalb von 2 Sekunden, zählt nur der erste. Derselbe Handsender kann nach 1 Sekunde wieder stoppen. Handsender brauchen, wie Taster, keine PIN. Wer einen hat, kann das Tor öffnen.
+
+Anders als beim Handsender des Antriebs kennt das Modul hier jede Fahrt.
 
 ## Alexa-Ansagen
 
@@ -113,7 +127,7 @@ Wie beim Wochenplan startet die Automatik nur, wenn das Tor **zu** ist.
 - Vor dem automatischen Schließen kommt eine Vorwarnung (Standard 60 Sekunden) per Push/Telegram/Pushover und, wenn Alexa an ist, als Ansage. Stopp oder ein anderer Befehl in dieser Zeit bricht das Schließen ab. Auch ein Anruf zum Öffnen bricht es ab.
 - Unmittelbar vor dem Impuls prüft das Modul noch einmal: Tor in Lüftungsposition, Sperrvariable nicht aktiv (optional, z. B. Bewegungsmelder an der Einfahrt) und, nur wenn der Geofence genutzt wird, niemand in der Nähe. Sonst schließt es nicht, sondern meldet „Lüftung beendet, Tor bleibt offen“.
 - *Nach der Lüftung automatisch schließen* lässt sich ausschalten. Dann meldet das Modul nur, dass die Lüftung vorbei ist.
-- Über Handsender oder Taster direkt am Antrieb sieht das Modul die Fahrt nicht, weil es nur den Kontakt „zu“ gibt. Fährst du das Tor so ganz zu, erkennt das Modul es am Kontakt und beendet die Lüftung. Andernfalls sendet es am Ende der Lüftung einen Impuls zum Schließen. Kommt danach keine Meldung „zu“, meldet das Modul eine Störung.
+- Den Handsender des Antriebs oder einen Taster direkt am Antrieb sieht das Modul nur, wenn das Tor am Kontakt vorbeifährt (siehe unten). Steht das Tor dadurch schon in Lüftung, zeigt das Modul aber „Geschlossen“, schließt der erste Impuls, und der zweite kann das Tor ganz öffnen. Meldet der Kontakt das, warnt das Modul sofort. Ein Kontakt ganz unten verhindert diesen Fall.
 
 Jeder Impuls an den Aktor steht mit Uhrzeit im Ereignisprotokoll („Impuls gesendet“). So lässt sich jederzeit nachvollziehen, ob eine Fahrt vom Modul kam.
 
@@ -129,13 +143,17 @@ Benachrichtigungen (Symcon-App, Telegram, Pushover) werden im Hintergrund versch
 
 ## Wie das Modul den Torzustand kennt
 
-Die Position wird **nur über die Laufzeit** bestimmt. Der Aktor gibt nur Impulse, deshalb führt das Modul einen Zustandsautomaten: Geschlossen, Öffnet, Offen, Schließt, Gestoppt, Lüftung, Unbekannt, Störung. Es merkt sich die letzte Fahrtrichtung und berechnet daraus, wie viele Impulse ein Befehl braucht (Impulsfolge Auf-Stopp-Zu-Stopp). *Geschlossen* und *Offen* sind erreicht, wenn die Laufzeit abgelaufen ist.
+Der Aktor gibt nur Impulse, deshalb führt das Modul einen Zustandsautomaten: Geschlossen, Öffnet, Offen, Schließt, Gestoppt, Lüftung, Unbekannt, Störung. Es merkt sich die letzte Fahrtrichtung und berechnet daraus, wie viele Impulse ein Befehl braucht (Impulsfolge Auf-Stopp-Zu-Stopp). Die Position läuft über die Laufzeit und wird am Kontakt richtiggestellt.
 
-Der Kontakt ist eine zusätzliche Sicherheit:
-- Meldet er nach Ablauf der Laufzeit Zu (plus Toleranz) nicht „zu“, gibt es eine Störung mit Meldung.
-- Meldet er beim Schließen erst „zu“ und dann wieder „nicht zu“, ist das Tor wieder aufgefahren (Lichtschranke oder Hindernis). Das Modul setzt den Status auf *Öffnet* und meldet das.
-- Bedienung von außen (Handsender, Wandtaster) erkennt er am Öffnen aus „zu“ und am Schließen bis „zu“. Danach läuft die restliche Fahrt wieder über die Laufzeit bzw. den gelernten Nachlauf.
-- Bei unbekanntem Status dient er als Referenz: Das Modul gibt Impulse, bis der Kontakt „zu“ meldet, und rechnet dann den Nachlauf bis zur Endlage.
+**Der Kontakt als Marke.** Er sitzt an einer festen Stelle. Bei vollen Fahrten lernt das Modul, wann das Tor dort vorbeifährt (mittlerer Wert der letzten 5 Fahrten, Anzeige unter *Aktive Laufzeiten*).
+- *Geschlossen* gilt erst, wenn die Laufzeit abgelaufen ist **und** der Kontakt „zu“ meldet. Bleibt die Meldung aus (plus Toleranz), gibt es eine Störung.
+- *Offen* gilt, wenn die Laufzeit abgelaufen ist und der Kontakt „nicht zu“ meldet.
+- Beim Auffahren zählt ein kurzes „zu“ nicht, solange das Tor noch unter der Marke sein kann. Bleibt der Kontakt auf „zu“, meldet das Modul, dass das Tor nicht aufgefahren ist. Es sendet keine Impulse von selbst nach.
+- Meldet der Kontakt beim Schließen länger als 3 Sekunden wieder „nicht zu“, ist das Tor wieder aufgefahren (Lichtschranke oder Hindernis). Dann kommt eine Meldung.
+- Meldet er in der Lüftung länger als 3 Sekunden „nicht zu“, fährt das Tor weiter auf. Auch dann kommt eine Meldung.
+- Bei unbekanntem Status dient er als Referenz: Das Modul gibt Impulse, bis der Kontakt „zu“ meldet.
+
+**Optional: zweiter Kontakt ganz unten.** Er meldet nur „ganz zu“ und wird unter *Geräte* gewählt. Damit gilt *Geschlossen* nur, wenn er es bestätigt. Fährt jemand das Tor mit dem Handsender des Antriebs in die Lüftung, erkennt das Modul das und setzt den Status auf *Lüftung*. Wochenplan und Feuchte-Automatik starten nur, wenn er „ganz zu“ meldet.
 
 | Befehl | Aus Zustand | Impulse |
 | --- | --- | --- |
@@ -145,9 +163,9 @@ Der Kontakt ist eine zusätzliche Sicherheit:
 | Schließen | Öffnet | 2 (Stopp, Zu) |
 | Lüftung | Geschlossen | 2 (Auf, nach X s Stopp) |
 | Lüftung | sonst | erst Schließen, dann Lüftung |
-| Schließen | Unbekannt / Störung | Referenzfahrt: bis zu 4 Impulse, bis der Sensor „zu“ meldet |
+| Schließen | Unbekannt / Störung | Referenzfahrt: bis zu 4 Impulse, bis der Kontakt „zu“ meldet |
 
-Wird das Tor per Handsender oder Wandtaster bewegt, erkennt das Modul das am Sensor (Öffnen aus „zu“ und Schließen bis „zu“). Bewegungen, die den Sensor nicht berühren, kann es nicht sehen. Dann den Status unten im Formular korrigieren oder das Tor einmal schließen.
+Wird das Tor direkt am Antrieb bewegt (Handsender des Antriebs, Wandtaster), erkennt das Modul das, sobald es am Kontakt vorbeifährt. Fahrten nur oberhalb oder nur unterhalb davon kann es nicht sehen. Dann den Status unten im Formular korrigieren oder das Tor einmal schließen.
 
 Hinweis zur Lüftung: Liegt die Lüftungsposition so tief, dass der Kontakt noch „zu“ meldet, merkt sich das Modul das. Ein Neustart, „Übernehmen“ im Formular oder ein Neuverbinden der FRITZ!Box setzt den Status dann nicht mehr fälschlich auf „Geschlossen“. Ändert sich der Status beim Neustart wegen des Kontakts, steht das im Ereignisprotokoll.
 
