@@ -220,6 +220,8 @@ class Garagentor extends IPSModule
         $this->RegisterAttributeString('MarkUp', '[]');
         $this->RegisterAttributeString('MarkDown', '[]');
         $this->RegisterAttributeBoolean('External', false);
+        // Zeitpunkt des letzten Schließ-Impulses, bei dem das Tor unter der Marke stand
+        $this->RegisterAttributeFloat('LowCloseAt', 0.0);
         $this->RegisterAttributeFloat('SeqDeadline', 0.0);
         $this->RegisterAttributeString('Log', '[]');
         $this->RegisterAttributeString('CallHistory', '[]');
@@ -1173,6 +1175,8 @@ class Garagentor extends IPSModule
             $run = 'down';
         }
         $this->startMark($run, false);
+        // Stand das Tor unter der Marke, kann es unbemerkt schon zu gewesen sein. Dann öffnet dieser Impuls.
+        $this->WriteAttributeFloat('LowCloseAt', $newState === self::ST_CLOSING && $this->sensorClosed() ? microtime(true) : 0.0);
         $this->SendDebug('Impuls', self::STATE_NAMES[$this->state()] . ' -> ' . self::STATE_NAMES[$newState], 0);
         $this->addLog('Aktor', 'Impuls gesendet (' . self::STATE_NAMES[$this->state()] . ' -> ' . self::STATE_NAMES[$newState] . ')');
         $this->applyState($newState, $newDir);
@@ -1546,7 +1550,24 @@ class Garagentor extends IPSModule
         $this->startMark('', true);
         $this->WriteAttributeFloat('MarkAt', microtime(true));
         $this->applyState(self::ST_OPENING, 1, $this->markPosition());
+        $lowClose = $this->ReadAttributeFloat('LowCloseAt');
+        $this->WriteAttributeFloat('LowCloseAt', 0.0);
+        if ($lowClose > 0 && (microtime(true) - $lowClose) * 1000 < $this->runtimeOpen()) {
+            $this->reportWrongWay();
+            return;
+        }
         $this->reportExternalOpening('Sensor');
+    }
+
+    /** Tor fährt nach dem eigenen Schließ-Impuls auf. Nur melden, keinen Impuls nachsenden. */
+    private function reportWrongWay(): void
+    {
+        $this->addLog('Sensor', 'ACHTUNG: Tor fährt nach dem Schließ-Impuls auf, statt zu schließen');
+        $this->notify('ACHTUNG: Garage öffnet', 'Das Tor sollte schließen, fährt aber auf. Vermutlich war es schon zu (Handsender des Antriebs benutzt?). Es schließt nicht von selbst, bitte prüfen und schließen.', 'NotifyFault', 1);
+        if ($this->GetValue('AlexaActive')) {
+            $this->alexaAnnounce('Achtung, das Garagentor öffnet sich, statt zu schließen.');
+        }
+        $this->reportNight();
     }
 
     private function reportExternalOpening(string $source): void

@@ -2,7 +2,7 @@
 
 Steuert ein Garagentor über einen HomeMatic-Schaltaktor (Impuls auf den Schalteingang des Antriebs), führt den Torzustand nach, öffnet bei Anrufen freigegebener Rufnummern über den FRITZ!Box-Anrufmonitor und fährt eine Lüftungsposition über die Laufzeit an.
 
-Autor: Zerfasm · Version 1.6.5
+Autor: Zerfasm · Version 1.6.6
 
 Ausgelegt für: IP-Symcon 9, RaspberryMatic, HM-LC-Sw1-Pl-CT-R1, HomeMatic-Fensterkontakt, HM-PB-6-WM55. Mindestens IP-Symcon 7.1 (wegen der eigenen Kachel).
 
@@ -127,7 +127,7 @@ Wie beim Wochenplan startet die Automatik nur, wenn das Tor **zu** ist.
 - Vor dem automatischen Schließen kommt eine Vorwarnung (Standard 60 Sekunden) per Push/Telegram/Pushover und, wenn Alexa an ist, als Ansage. Stopp oder ein anderer Befehl in dieser Zeit bricht das Schließen ab. Auch ein Anruf zum Öffnen bricht es ab.
 - Unmittelbar vor dem Impuls prüft das Modul noch einmal: Tor in Lüftungsposition, Sperrvariable nicht aktiv (optional, z. B. Bewegungsmelder an der Einfahrt) und, nur wenn der Geofence genutzt wird, niemand in der Nähe. Sonst schließt es nicht, sondern meldet „Lüftung beendet, Tor bleibt offen“.
 - *Nach der Lüftung automatisch schließen* lässt sich ausschalten. Dann meldet das Modul nur, dass die Lüftung vorbei ist.
-- Den Handsender des Antriebs oder einen Taster direkt am Antrieb sieht das Modul nur, wenn das Tor am Kontakt vorbeifährt (siehe unten). Steht das Tor dadurch schon in Lüftung, zeigt das Modul aber „Geschlossen“, schließt der erste Impuls, und der zweite kann das Tor ganz öffnen. Meldet der Kontakt das, warnt das Modul sofort. Ein Kontakt ganz unten verhindert diesen Fall.
+- Den Handsender des Antriebs oder einen Taster direkt am Antrieb sieht das Modul nur, wenn das Tor am Kontakt vorbeifährt (siehe unten). Steht das Tor dadurch schon in Lüftung, zeigt das Modul aber „Geschlossen“, schließt der erste Impuls, und der zweite kann das Tor ganz öffnen. Genauso öffnet der Schließ-Impuls am Ende der Lüftung das Tor, wenn es vorher mit dem Handsender des Antriebs schon zugefahren wurde. Sobald der Kontakt das Auffahren meldet, warnt das Modul über das Ereignis *Störung* und, wenn Alexa an ist, als Ansage. Es sendet keinen Impuls nach, das Tor bleibt also offen, bis du es schließt. Ein Kontakt ganz unten verhindert beide Fälle.
 
 Jeder Impuls an den Aktor steht mit Uhrzeit im Ereignisprotokoll („Impuls gesendet“). So lässt sich jederzeit nachvollziehen, ob eine Fahrt vom Modul kam.
 
