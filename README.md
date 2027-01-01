@@ -2,7 +2,7 @@
 
 Steuert ein Garagentor über einen HomeMatic-Schaltaktor (Impuls auf den Schalteingang des Antriebs), führt den Torzustand nach, öffnet bei Anrufen freigegebener Rufnummern über den FRITZ!Box-Anrufmonitor und fährt eine Lüftungsposition über die Laufzeit an.
 
-Autor: Zerfasm · Version 1.6.10
+Autor: Zerfasm · Version 1.6.11
 
 Ausgelegt für: IP-Symcon 9, RaspberryMatic, HM-LC-Sw1-Pl-CT-R1, HomeMatic-Fensterkontakt, HM-PB-6-WM55. Mindestens IP-Symcon 7.1 (wegen der eigenen Kachel).
 
@@ -49,7 +49,7 @@ Mit dem Modul [Echo Remote](https://symcon.de/en/module-store/fonzo-ipsymconecho
 
 ## Kachel
 
-Das Modul bringt eine eigene Kachel für die Kachel-Visualisierung mit. Sie zeigt das Tor mit der geschätzten Position, den Status, den letzten Anruf und den Geofence-Status. Sie hat Buttons für Öffnen, Schließen, Stopp und Lüftung und die Schalter *Anrufsteuerung*, *Anruf schließt*, *Alexa*, *Lüftungsplan* und (wenn Sensoren gewählt sind) *Feuchte-Automatik*. Die Schalter gibt es auch als Variablen, also auch für eigene Skripte und Automationen. Dafür in der Kachel-Visualisierung einfach die Garagentor-Instanz hinzufügen.
+Das Modul bringt eine eigene Kachel für die Kachel-Visualisierung mit. Zeichnung und Text wachsen mit der Kachelgröße mit. Sie zeigt das Tor mit der geschätzten Position, den Status, den letzten Anruf und den Geofence-Status. Sie hat Buttons für Öffnen, Schließen, Stopp und Lüftung und die Schalter *Anrufsteuerung*, *Anruf schließt*, *Alexa*, *Lüftungsplan* und (wenn Sensoren gewählt sind) *Feuchte-Automatik*. Die Schalter gibt es auch als Variablen, also auch für eigene Skripte und Automationen. Dafür in der Kachel-Visualisierung einfach die Garagentor-Instanz hinzufügen.
 
 ### PIN zum Öffnen (optional)
 

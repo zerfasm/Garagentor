@@ -4,8 +4,9 @@
         --gar-text: var(--content-color, #ffffff);
     }
     .gar { display: flex; flex-direction: column; height: 100%; gap: 8px; color: var(--gar-text); font-family: inherit; box-sizing: border-box; }
-    .gar-top { display: flex; gap: 12px; align-items: center; flex: 1; min-height: 0; }
-    .gar-door { height: 100%; max-height: 120px; min-height: 60px; aspect-ratio: 1.2; }
+    .gar-top { display: flex; flex: 1; min-height: 0; }
+    .gar-stage { display: flex; gap: 12px; align-items: center; justify-content: center; width: 100%; min-width: 0; }
+    .gar-door { height: 100%; max-height: 120px; min-height: 60px; aspect-ratio: 1.18; flex: none; }
     .gar-info { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
     .gar-status { font-size: 1.4em; font-weight: 600; }
     .gar-sub { opacity: 0.7; font-size: 0.85em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -22,10 +23,25 @@
     .gar-hint { white-space: normal; opacity: 1; }
     .gar-hint:empty { display: none; }
     .gar-switches { display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px; }
+    /* Zeichnung und Text wachsen mit der Kachel mit (cqw/cqh = Prozent der freien Fläche) */
+    @supports (width: 1cqw) {
+        .gar-top { container-type: size; min-height: 84px; }
+        .gar-stage { height: 100%; gap: 3cqw; }
+        .gar-door { height: auto; max-height: none; min-height: 0; width: min(56cqw, 118cqh); }
+        .gar-info { font-size: clamp(1em, min(2.9cqw, 7cqh), 2em); gap: 0.25em; }
+        @container (min-height: 130px) { .gar-info .gar-sub { white-space: normal; } }
+        /* Hochkant: Text unter der Garage */
+        @container (max-aspect-ratio: 13/10) and (min-height: 200px) {
+            .gar-stage { flex-direction: column; gap: 8px; }
+            .gar-door { width: min(100cqw, 118cqh - 9.5em - 24px); }
+            .gar-info { max-width: 100%; align-items: center; text-align: center; font-size: 1em; }
+            .gar-info .gar-sub { max-width: 100%; }
+        }
+    }
 </style>
 <div class="gar">
-    <div class="gar-top">
-        <svg class="gar-door" viewBox="0 0 120 100" aria-hidden="true">
+    <div class="gar-top"><div class="gar-stage">
+        <svg class="gar-door" viewBox="4 3 112 95" aria-hidden="true">
             <path d="M6 30 L60 6 L114 30 L114 96 L6 96 Z" fill="none" stroke="currentColor" stroke-width="3" opacity="0.6"/>
             <clipPath id="gar-clip"><rect x="16" y="34" width="88" height="62"/></clipPath>
             <rect x="16" y="34" width="88" height="62" fill="none" stroke="currentColor" stroke-width="2" opacity="0.4"/>
@@ -42,7 +58,7 @@
             <div class="gar-sub" id="gar-contact"></div>
             <div class="gar-sub" id="gar-caller"></div>
         </div>
-    </div>
+    </div></div>
     <div class="gar-buttons">
         <button class="gar-btn" onclick="garOpen(1)">Öffnen</button>
         <button class="gar-btn" onclick="requestAction('Control', 2)">Schließen</button>
