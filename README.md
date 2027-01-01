@@ -2,7 +2,7 @@
 
 Steuert ein Garagentor über einen HomeMatic-Schaltaktor (Impuls auf den Schalteingang des Antriebs), führt den Torzustand nach, öffnet bei Anrufen freigegebener Rufnummern über den FRITZ!Box-Anrufmonitor und fährt eine Lüftungsposition über die Laufzeit an.
 
-Autor: Zerfasm · Version 1.6.6
+Autor: Zerfasm · Version 1.6.8
 
 Ausgelegt für: IP-Symcon 9, RaspberryMatic, HM-LC-Sw1-Pl-CT-R1, HomeMatic-Fensterkontakt, HM-PB-6-WM55. Mindestens IP-Symcon 7.1 (wegen der eigenen Kachel).
 
@@ -35,10 +35,10 @@ Unter *Taster* gibt es die Liste *Handsender*, zum Beispiel für den HM-RC-Sec4-
 - **Name:** frei wählbar, er steht im Ereignisprotokoll („Handsender …, Taste 2 kurz“).
 - **Taste 1 bis 4:** die HomeMatic-Instanz des jeweiligen Kanals. Leere Felder sind nicht belegt.
 - **Kurz drücken:** Standard *Einzelimpuls*. Er fährt auf oder zu, stoppt eine laufende Fahrt und fährt danach in die Gegenrichtung.
-- **Lang drücken:** Standard *Lüftung*. Gehalten zählt das als ein Druck. Steht das Tor offen, fährt es dafür zuerst ganz zu.
+- **Lang drücken:** Standard *Lüftung*. Gehalten zählt das als ein Druck. Die Lüftung startet nur, wenn das Tor zu ist, sonst passiert nichts.
 - **Aktiv:** Haken entfernen und *Übernehmen*, um einen verlorenen Handsender für dieses Modul zu sperren. Danach auch an der Zentrale ablernen.
 
-Drücken zwei Handsender innerhalb von 2 Sekunden, zählt nur der erste. Derselbe Handsender kann nach 1 Sekunde wieder stoppen. Handsender brauchen, wie Taster, keine PIN. Wer einen hat, kann das Tor öffnen.
+Drücken zwei Handsender innerhalb von 2 Sekunden, zählt nur der erste. Auch derselbe Handsender kann erst 2 Sekunden nach dem Start wieder stoppen (siehe *Sicherheit*), außer du belegst eine Taste mit *Stopp*. Handsender brauchen, wie Taster, keine PIN. Wer einen hat, kann das Tor öffnen.
 
 Anders als beim Handsender des Antriebs kennt das Modul hier jede Fahrt.
 
@@ -90,7 +90,7 @@ So ist der Webhook abgesichert:
 
 Unter *Lüftungs-Wochenplan* legst du beliebig viele Lüftungszeiten an: Wochentage, Startzeit (HH:MM) und Dauer in Minuten. Zur Startzeit fährt das Tor in die Lüftungsposition und nach Ablauf der Dauer wieder zu. Jeder Eintrag läuft höchstens einmal am Tag.
 
-- Der Plan startet nur, wenn das Tor **zu** ist. Ist es offen oder gestoppt, wird der Termin übersprungen und im Ereignisprotokoll vermerkt.
+- Der Plan startet nur, wenn das Tor **zu** ist und seit mindestens 60 Sekunden ununterbrochen zu war. Ist es offen oder gestoppt, wird der Termin übersprungen und im Ereignisprotokoll vermerkt.
 - Bedienst du das Tor in der Zwischenzeit selbst (Kachel, Taster, Anruf, Skript), verwirft das Modul das geplante Schließen. Es fährt dann nicht mehr von sich aus zu.
 - Verlässt das Tor die Lüftungsposition auf anderem Weg, wird das geplante Schließen ebenfalls verworfen.
 - Nach einem Neustart von Symcon wird ein geplantes Schließen fortgesetzt.
@@ -119,10 +119,13 @@ Mit dem Schalter *Feuchte-Automatik* (Kachel oder Variable *Feuchte-Automatik ak
 - eine Mindestpause nach jeder Lüftung (Standard 60 Minuten),
 - ein erlaubtes Zeitfenster (Standard 08:00 bis 20:00, leer = immer).
 
-Wie beim Wochenplan startet die Automatik nur, wenn das Tor **zu** ist.
+Wie beim Wochenplan startet die Automatik nur, wenn das Tor **zu** ist und seit mindestens 60 Sekunden ununterbrochen zu war. Fährt das Tor oder steht es offen, sendet sie keinen Impuls.
 
 ### Bedienen während der Lüftung
 
+- **Bedienung von Hand hat immer Vorrang.** Drückst du *Öffnen*, während das Tor gerade erst in die Lüftung anfährt, fährt es ohne weiteren Impuls ganz auf. In den ersten 2 Sekunden nach einem automatischen Start gilt das auch für *Umschalten* und *Einzelimpuls*.
+- Nach einem Neustart von Symcon kommt vor dem automatischen Schließen immer eine neue Vorwarnung.
+- Meldet der Kontakt beim geplanten Schließen plötzlich nicht mehr „zu“, bleibt das Tor in der Lüftung und du bekommst eine Meldung.
 - Über Symcon (Kachel, Taster, Anruf, Skript): Das automatische Schließen entfällt. Das Tor bleibt, wo du es hingefahren hast, und fährt nie von selbst zurück in die Lüftung.
 - Vor dem automatischen Schließen kommt eine Vorwarnung (Standard 60 Sekunden) per Push/Telegram/Pushover und, wenn Alexa an ist, als Ansage. Stopp oder ein anderer Befehl in dieser Zeit bricht das Schließen ab. Auch ein Anruf zum Öffnen bricht es ab.
 - Unmittelbar vor dem Impuls prüft das Modul noch einmal: Tor in Lüftungsposition, Sperrvariable nicht aktiv (optional, z. B. Bewegungsmelder an der Einfahrt) und, nur wenn der Geofence genutzt wird, niemand in der Nähe. Sonst schließt es nicht, sondern meldet „Lüftung beendet, Tor bleibt offen“.
@@ -162,7 +165,7 @@ Der Aktor gibt nur Impulse, deshalb führt das Modul einen Zustandsautomaten: Ge
 | Schließen | Offen / Lüftung | 1 |
 | Schließen | Öffnet | 2 (Stopp, Zu) |
 | Lüftung | Geschlossen | 2 (Auf, nach X s Stopp) |
-| Lüftung | sonst | erst Schließen, dann Lüftung |
+| Lüftung | sonst | keiner, die Lüftung startet nur aus „Geschlossen“ |
 | Schließen | Unbekannt / Störung | Referenzfahrt: bis zu 4 Impulse, bis der Kontakt „zu“ meldet |
 
 Wird das Tor direkt am Antrieb bewegt (Handsender des Antriebs, Wandtaster), erkennt das Modul das, sobald es am Kontakt vorbeifährt. Fahrten nur oberhalb oder nur unterhalb davon kann es nicht sehen. Dann den Status unten im Formular korrigieren oder das Tor einmal schließen.
@@ -179,6 +182,8 @@ Hinweis zur Lüftung: Liegt die Lüftungsposition so tief, dass der Kontakt noch
 
 ## Sicherheit
 
+- **Lüftung nur aus geschlossenem Tor:** Fährt das Tor oder steht es offen, sendet *Lüftung* keinen Impuls. Ausnahme: Hat der Handsender des Antriebs das Tor gestartet, hält das Modul es bis zum Kontakt noch für geschlossen. *Lüftung* würde es in dieser Zeit stoppen und wieder zufahren. Zum Rausfahren deshalb einen Weg über das Modul benutzen.
+- **Sperre gegen Doppelauslösung:** Nach jedem Befehl, der das Tor bewegt, nimmt das Modul 2 Sekunden lang keinen weiteren Befehl an, egal auf welchem Weg (Kachel, Taster, Handsender, Anruf, Skript, Formular). Ignorierte Befehle stehen im Ereignisprotokoll. *Stopp* geht immer. Ein automatischer Start durch Wochenplan oder Feuchte-Automatik sperrt die Bedienung von Hand nicht. Läuft gerade noch ein Impuls, wartet der nächste, bis er vorbei ist (höchstens Impulsdauer + 0,5 s), damit der Antrieb ihn als eigenen Impuls erkennt. Handsender und Taster, die direkt am Antrieb hängen, kann das Modul nicht sperren.
 - Nur Anrufe auf die Garagen-Rufnummer zählen. Unterdrückte und unbekannte Nummern werden nie akzeptiert.
 - Standardmäßig **öffnet ein Anruf nur**. Optional: Mit dem Schalter *Anruf darf schließen* (Kachel oder Variable) und der Spalte *Darf schließen* schließt ein Anruf das offene Tor (auch aus Lüftung oder Gestoppt), aber nur für die Nummern, bei denen das angehakt ist. Jede Schließung per Anruf wird gemeldet, die Lichtschranke sichert weiter ab. Wenn der Status unbekannt ist oder eine Störung vorliegt, passiert per Anruf nichts.
 - Zwischen zwei Öffnungen per Anruf liegen mindestens 60 s. Nach 5 Öffnungen pro Stunde wird die Anrufsteuerung gesperrt und du bekommst eine Meldung. Beide Werte sind einstellbar.
@@ -195,7 +200,7 @@ Status, Steuerung (Öffnen/Schließen/Stopp/Lüftung), Position (geschätzt, %),
 GAR_Open($id);        // Öffnen
 GAR_Close($id);       // Schließen
 GAR_Stop($id);        // Stopp
-GAR_Ventilate($id);   // Lüftungsposition
+GAR_Ventilate($id);   // Lüftungsposition (nur wenn das Tor zu ist)
 GAR_Toggle($id);      // Umschalten wie ein Taster
 GAR_Impulse($id);     // Einzelimpuls
 GAR_GetState($id);    // 0 Geschlossen, 1 Öffnet, 2 Offen, 3 Schließt, 4 Gestoppt, 5 Lüftung, 6 Unbekannt, 7 Störung

@@ -55,6 +55,14 @@ class Garagentor extends IPSModule
     // Handsender (Sekunden): Pause, ab der ein langer Druck als neu gilt, und gemeinsame Sperre
     private const REMOTE_HOLD = 3.0;
     private const REMOTE_LOCK = 2.0;
+    // Gemeinsame Sperre aller Wege nach einem Befehl, der das Tor bewegt (Sekunden). Stopp ist frei.
+    private const COMMAND_LOCK = 2.0;
+    // Mindestpause zwischen dem Ende eines Impulses und dem nächsten Befehl (ms)
+    private const IMPULSE_GAP_MS = 500;
+    // Wochenplan und Feuchte-Automatik: Nur diese Quellen fahren von selbst. Sie starten erst,
+    // wenn das Tor so lange (Sekunden) ununterbrochen zu ist. Bedienung von Hand hat Vorrang.
+    private const AUTO_SOURCES = ['Wochenplan', 'Feuchte-Automatik'];
+    private const AUTO_REST = 60;
 
     // Geofence-Webhook: Sperre je Absender
     private const HOOK_MAX_FAILS = 5;
@@ -212,6 +220,10 @@ class Garagentor extends IPSModule
         $this->RegisterAttributeFloat('PositionStart', 0.0);
         $this->RegisterAttributeFloat('MotionStart', 0.0);
         $this->RegisterAttributeFloat('LastImpulse', 0.0);
+        $this->RegisterAttributeFloat('CommandAt', 0.0);
+        $this->RegisterAttributeBoolean('CommandAuto', false); // letzter Befehl kam von Plan/Automatik
+        $this->RegisterAttributeFloat('SeqDue', 0.0);
+        $this->RegisterAttributeInteger('SeqWaitMs', 0);
         $this->RegisterAttributeString('Sequence', '[]');
         $this->RegisterAttributeInteger('SeqGoal', 0);
         // Sensormarke: laufende Messung und die letzten Fahrzeiten (ms) bis zum Umschalten
@@ -437,6 +449,10 @@ class Garagentor extends IPSModule
     public function MessageSink($TimeStamp, $SenderID, $Message, $Data)
     {
         if ($Message === IPS_KERNELSTARTED) {
+            if ($this->sequenceActive()) {
+                // Timer überleben den Neustart nicht: angefangene Folge nicht irgendwann fortsetzen
+                $this->abortSequence('Neustart von Symcon');
+            }
             $this->ApplyChanges();
             return;
         }
@@ -802,6 +818,12 @@ class Garagentor extends IPSModule
             return;
         }
 
+        if ($this->commandLocked() && !$this->ventStarting()) {
+            $this->endVentClose(); // auch ein ignorierter Anruf ist eine Bedienung: nicht mehr von selbst schließen
+            $this->rejectCall($label, 'Tor wurde gerade erst bedient', false);
+            return;
+        }
+
         // Rate-Limit
         $now = time();
         $history = array_values(array_filter(json_decode($this->ReadAttributeString('CallHistory'), true) ?: [], function ($t) use ($now) {
@@ -831,7 +853,7 @@ class Garagentor extends IPSModule
             $this->notify('Garage wird geschlossen', 'Tor per Anruf von ' . $label . ' geschlossen (aus ' . self::STATE_NAMES[$state] . ').', 'NotifyCallOpen', 1);
             return;
         }
-        if ($state === self::ST_OPEN || $state === self::ST_OPENING) {
+        if (($state === self::ST_OPEN || $state === self::ST_OPENING) && !$this->ventStarting()) {
             $this->setLastCaller($label, 'Tor bereits offen');
             $this->addLog('Anruf', $label . ': Tor ist bereits offen');
             $this->notify('Garage', 'Anruf von ' . $label . ': Tor ist bereits offen.', 'NotifyCallOpen');
@@ -854,31 +876,147 @@ class Garagentor extends IPSModule
     // Befehlsplanung
     // ------------------------------------------------------------------
 
-    private function runCommand(int $command, string $source): void
+    /**
+     * Führt einen Befehl aus. Jede Torbewegung läuft hierüber, Prüfung und erster Impuls unter derselben
+     * Sperre. $press = Tastendruck, der eine laufende Folge abbricht. $ventMinutes = Dauer einer
+     * Plan-/Automatik-Lüftung. Liefert true, wenn der Befehl angenommen wurde und das Tor sich bewegt.
+     */
+    private function runCommand(int $command, string $source, bool $press = false, int $ventMinutes = 0): bool
     {
         if (!$this->lock()) {
             $this->addLog($source, 'Befehl verworfen, Modul beschäftigt');
-            return;
+            return false;
         }
         try {
+            $auto = in_array($source, self::AUTO_SOURCES, true);
+            if (!$auto) {
+                // Jemand bedient das Tor (auch wenn der Befehl gleich ignoriert wird): geplantes Schließen verwerfen
+                $this->endVentClose();
+            }
+            if (!$auto && $this->ventStarting() && ($command === self::CMD_OPEN
+                || (in_array($command, [self::CMD_TOGGLE, self::CMD_IMPULSE], true) && $this->ReadAttributeBoolean('CommandAuto') && $this->commandLocked(true)))) {
+                // Tor fährt gerade in die Lüftung und soll auf: ohne Impuls weiterfahren lassen
+                $this->cancelSequence();
+                $this->WriteAttributeInteger('SeqGoal', self::CMD_OPEN);
+                $this->WriteAttributeFloat('CommandAt', microtime(true));
+                $this->WriteAttributeBoolean('CommandAuto', false);
+                $this->addLog($source, 'Öffnen: Lüftung abgebrochen, Tor fährt weiter ganz auf');
+                return true;
+            }
+            if ($auto) {
+                $blocked = $command === self::CMD_VENT ? $this->autoVentBlocked() : $this->autoCloseBlocked();
+                if ($blocked !== null) {
+                    $this->addLog($source, $this->commandName($command) . ' nicht gestartet: ' . $blocked);
+                    return false;
+                }
+            }
+            if ($command !== self::CMD_STOP && $this->commandLocked($auto)) {
+                $this->addLog($source, $this->commandName($command) . ' ignoriert: Tor wurde gerade erst bedient (Sperre gegen Doppelauslösung)');
+                if ($source === 'Visualisierung') {
+                    $this->tileNotice('Bitte kurz warten');
+                }
+                return false;
+            }
+            if ($press && $this->sequenceActive()) {
+                // Tastendruck während einer laufenden Sequenz bricht ab und stoppt
+                if ($command === self::CMD_VENT) {
+                    $this->addLog($source, 'Lüftung nicht gestartet: Tor wird gerade bewegt');
+                    return false;
+                }
+                $this->cancelSequence();
+                $this->addLog($source, 'Sequenz durch Tastendruck abgebrochen');
+                if (!in_array($this->state(), [self::ST_OPENING, self::ST_CLOSING], true)) {
+                    return false;
+                }
+                $command = self::CMD_STOP;
+            }
             $this->WriteAttributeString('LearnMode', '');
             $steps = $this->plan($command, $source);
-            if (!in_array($source, ['Wochenplan', 'Feuchte-Automatik'], true) && $this->ReadAttributeFloat('VentCloseAt') > 0) {
-                // Jemand anderes bedient das Tor: geplantes Schließen verwerfen
-                $this->WriteAttributeFloat('VentCloseAt', 0.0);
-                $this->SetTimerInterval('VentCloseTimer', 0);
-            }
             if ($steps === null) {
-                return; // nichts zu tun, bereits protokolliert
+                return false; // nichts zu tun, bereits protokolliert
             }
             $this->cancelSequence();
+            if ($command !== self::CMD_STOP) {
+                $this->WriteAttributeFloat('CommandAt', microtime(true));
+                $this->WriteAttributeBoolean('CommandAuto', $auto);
+            }
+            // Läuft der letzte Impuls noch, käme ein weiterer am Antrieb nicht als eigener Impuls an
+            $rest = $this->impulseRestMs();
+            if ($rest > 0) {
+                array_unshift($steps, ['t' => 'wait', 'ms' => $rest]);
+            }
             $this->addLog($source, $this->commandName($command) . ' (aus ' . self::STATE_NAMES[$this->state()] . ', ' . $this->countImpulses($steps) . ' Impuls(e))');
             $this->WriteAttributeInteger('SeqGoal', $command);
             $this->WriteAttributeString('Sequence', json_encode($steps));
+            if ($auto && $command === self::CMD_VENT) {
+                // Schließtermin nur zusammen mit einem wirklich angenommenen Start setzen
+                $this->WriteAttributeFloat('PlanVentStart', microtime(true));
+                $this->WriteAttributeBoolean('VentByAuto', $source === 'Feuchte-Automatik');
+                $this->WriteAttributeBoolean('VentCloseWarned', false);
+                $this->WriteAttributeFloat('VentCloseAt', microtime(true) + $ventMinutes * 60);
+                $this->SetTimerInterval('VentCloseTimer', $ventMinutes * 60000);
+            } elseif ($auto) {
+                $this->endVentClose();
+            }
+            return $this->runSequence();
         } finally {
             $this->unlock();
         }
-        $this->processSequence();
+    }
+
+    /** Das Tor fährt gerade in die Lüftungsposition, der Stopp-Impuls kommt erst noch. */
+    private function ventStarting(): bool
+    {
+        return $this->sequenceActive() && $this->ReadAttributeInteger('SeqGoal') === self::CMD_VENT && $this->state() === self::ST_OPENING;
+    }
+
+    /** Grund, warum Wochenplan und Feuchte-Automatik jetzt nicht starten dürfen, oder null. Im Zweifel kein Start. */
+    private function autoVentBlocked(): ?string
+    {
+        if ($this->state() !== self::ST_CLOSED) {
+            return 'Tor ist ' . self::STATE_NAMES[$this->state()];
+        }
+        if ($this->bottomClosed() === false || !$this->sensorClosed()) {
+            return 'Tor ist laut Kontakt nicht zu';
+        }
+        if ($this->sequenceActive() || $this->ReadAttributeString('LearnMode') !== '') {
+            return 'Tor wird gerade bedient';
+        }
+        // Nach Neustart oder "Übernehmen" gilt das Tor bei Kontakt "zu" als geschlossen, obwohl es
+        // gerade anfahren könnte. Deshalb muss es erst eine Weile unverändert zu sein.
+        $closedFor = microtime(true) - $this->ReadAttributeFloat('MotionStart');
+        if ($closedFor < self::AUTO_REST) {
+            return 'Tor ist noch keine ' . self::AUTO_REST . ' Sekunden zu';
+        }
+        return null;
+    }
+
+    /** Letzte Prüfung direkt vor dem automatischen Schließ-Impuls. */
+    private function autoCloseBlocked(): ?string
+    {
+        if ($this->state() !== self::ST_VENT || $this->ReadAttributeFloat('VentCloseAt') <= 0 || $this->sequenceActive()) {
+            return 'Tor wurde inzwischen bedient';
+        }
+        return $this->ventCloseBlocked();
+    }
+
+    /**
+     * Gemeinsame Sperre gegen Doppelauslösung: Hat gerade erst jemand das Tor bewegt, egal auf welchem Weg?
+     * Ein Start durch Plan oder Automatik sperrt nur andere automatische Befehle, nie die Bedienung von Hand.
+     */
+    private function commandLocked(bool $auto = false): bool
+    {
+        $elapsed = microtime(true) - $this->ReadAttributeFloat('CommandAt');
+        // negativ nur, wenn die Uhr zurückgestellt wurde
+        return $elapsed >= 0 && $elapsed < self::COMMAND_LOCK && ($auto || !$this->ReadAttributeBoolean('CommandAuto'));
+    }
+
+    /** Millisekunden, bis der letzte Impuls sicher vorbei ist (0 = sofort möglich). */
+    private function impulseRestMs(): int
+    {
+        $elapsed = (microtime(true) - $this->ReadAttributeFloat('LastImpulse')) * 1000;
+        $need = max(100, $this->ReadPropertyInteger('ImpulseMs')) + self::IMPULSE_GAP_MS;
+        return $elapsed >= 0 && $elapsed < $need ? (int) ceil($need - $elapsed) : 0;
     }
 
     /**
@@ -965,7 +1103,7 @@ class Garagentor extends IPSModule
                     return null;
                 }
                 if ($state === self::ST_OPENING || $state === self::ST_CLOSING) {
-                    return [$imp];
+                    return [['t' => 'imp', 'stop' => true]];
                 }
                 $this->addLog($source, 'Stopp: Tor fährt nicht');
                 return null;
@@ -979,18 +1117,19 @@ class Garagentor extends IPSModule
                     $this->addLog($source, 'Lüftung: Tor steht bereits in Lüftungsposition');
                     return null;
                 }
-                $vent = [
+                // Lüftung startet auf allen Wegen nur aus geschlossenem Tor
+                if ($state !== self::ST_CLOSED || $this->bottomClosed() === false) {
+                    $this->addLog($source, 'Lüftung nicht gestartet: Tor ist ' . ($state === self::ST_CLOSED ? 'nicht ganz zu' : self::STATE_NAMES[$state]));
+                    if ($source === 'Visualisierung') {
+                        $this->tileNotice('Lüftung geht nur, wenn das Tor zu ist');
+                    }
+                    return null;
+                }
+                return [
                     $imp,
                     ['t' => 'wait', 'ms' => max(100, $this->ventMs() + $this->ReadPropertyInteger('LatencyMs'))],
                     ['t' => 'vent'],
                 ];
-                if ($state === self::ST_CLOSED) {
-                    return $vent;
-                }
-                // Erst schließen (Referenz), dann Lüftung
-                $close = $this->plan(self::CMD_CLOSE, $source) ?? [];
-                $timeout = $this->runtimeClose() + $this->ReadPropertyInteger('ToleranceMs') + $this->ReadPropertyInteger('PauseMs') * 2;
-                return array_merge($close, [['t' => 'closed', 'ms' => $timeout, 'soft' => false], $pause], $vent);
         }
         return null;
     }
@@ -1024,76 +1163,99 @@ class Garagentor extends IPSModule
             return;
         }
         try {
-            $this->SetTimerInterval('SequenceTimer', 0);
-            $steps = json_decode($this->ReadAttributeString('Sequence'), true) ?: [];
-            while (count($steps) > 0) {
-                $step = $steps[0];
-                switch ($step['t']) {
-                    case 'imp':
-                    case 'vent':
-                        if ($step['t'] === 'imp' && $this->ReadAttributeInteger('SeqGoal') === self::CMD_OPEN
-                            && $this->state() === self::ST_CLOSING && $this->bottomClosed() === true) {
-                            // Öffnen aus niedriger Lüftung: Tor ist schon unten, ab hier genügt ein Impuls
-                            $this->applyState(self::ST_CLOSED, -1, null, true);
-                            $steps = [['t' => 'wait', 'ms' => $this->ReadPropertyInteger('PauseMs')], ['t' => 'imp']];
-                            break;
-                        }
-                        array_shift($steps);
-                        if (!$this->sendImpulse()) {
-                            $this->abortSequence($this->GetBuffer('ImpulseError'), true);
-                            return;
-                        }
-                        if ($step['t'] === 'vent') {
-                            $this->applyState(self::ST_VENT, 1);
-                            $this->addLog('Modul', 'Lüftungsposition erreicht');
-                        }
-                        break;
-
-                    case 'wait':
-                        array_shift($steps);
-                        $this->WriteAttributeString('Sequence', json_encode($steps));
-                        $this->SetTimerInterval('SequenceTimer', max(1, (int) $step['ms']));
-                        return;
-
-                    case 'closed':
-                        if ($this->state() === self::ST_CLOSED) {
-                            array_shift($steps);
-                            $this->WriteAttributeFloat('SeqDeadline', 0.0);
-                            if (!empty($step['ref'])) {
-                                $steps = array_values(array_filter($steps, function ($s) {
-                                    return empty($s['ref']);
-                                }));
-                            }
-                            break;
-                        }
-                        $deadline = $this->ReadAttributeFloat('SeqDeadline');
-                        if ($deadline <= 0) {
-                            $deadline = microtime(true) + $step['ms'] / 1000;
-                            $this->WriteAttributeFloat('SeqDeadline', $deadline);
-                        }
-                        if (microtime(true) < $deadline) {
-                            $this->WriteAttributeString('Sequence', json_encode($steps));
-                            $this->SetTimerInterval('SequenceTimer', 500);
-                            return;
-                        }
-                        $this->WriteAttributeFloat('SeqDeadline', 0.0);
-                        if (!empty($step['soft'])) {
-                            array_shift($steps);
-                            break;
-                        }
-                        $this->abortSequence('Tor wurde nicht geschlossen');
-                        $this->applyState(self::ST_FAULT, $this->ReadAttributeInteger('Direction'));
-                        $this->notify('Garage: Störung', 'Das Tor hat die Endlage "zu" nicht erreicht. Bitte vor Ort prüfen.', 'NotifyFault', 1);
-                        return;
-
-                    default:
-                        array_shift($steps);
-                }
-            }
-            $this->WriteAttributeString('Sequence', '[]');
+            $this->runSequence();
         } finally {
             $this->unlock();
         }
+    }
+
+    /** Arbeitet die Schrittfolge ab, nur unter lock() aufrufen. Liefert false, wenn abgebrochen wurde. */
+    private function runSequence(): bool
+    {
+        $this->SetTimerInterval('SequenceTimer', 0);
+        // Ein überholter Timer darf die Pause einer neuen Folge nicht abkürzen
+        $due = $this->ReadAttributeFloat('SeqDue');
+        if ($due > 0) {
+            $left = (int) ceil(($due - microtime(true)) * 1000);
+            if ($left > 30 && $left <= $this->ReadAttributeInteger('SeqWaitMs')) {
+                $this->SetTimerInterval('SequenceTimer', $left);
+                return true;
+            }
+            $this->WriteAttributeFloat('SeqDue', 0.0);
+        }
+        $steps = json_decode($this->ReadAttributeString('Sequence'), true) ?: [];
+        while (count($steps) > 0) {
+            $step = $steps[0];
+            switch ($step['t']) {
+                case 'imp':
+                case 'vent':
+                    if ($step['t'] === 'imp' && $this->ReadAttributeInteger('SeqGoal') === self::CMD_OPEN
+                        && $this->state() === self::ST_CLOSING && $this->bottomClosed() === true) {
+                        // Öffnen aus niedriger Lüftung: Tor ist schon unten, ab hier genügt ein Impuls
+                        $this->applyState(self::ST_CLOSED, -1, null, true);
+                        $steps = [['t' => 'wait', 'ms' => $this->ReadPropertyInteger('PauseMs')], ['t' => 'imp']];
+                        break;
+                    }
+                    array_shift($steps);
+                    if (!empty($step['stop']) && !in_array($this->state(), [self::ST_OPENING, self::ST_CLOSING], true)) {
+                        break; // Tor ist inzwischen angekommen, ein Impuls würde es wieder anfahren
+                    }
+                    if (!$this->sendImpulse()) {
+                        $this->abortSequence($this->GetBuffer('ImpulseError'), true);
+                        return false;
+                    }
+                    if ($step['t'] === 'vent') {
+                        $this->applyState(self::ST_VENT, 1);
+                        $this->addLog('Modul', 'Lüftungsposition erreicht');
+                    }
+                    break;
+
+                case 'wait':
+                    array_shift($steps);
+                    $this->WriteAttributeString('Sequence', json_encode($steps));
+                    $ms = max(1, (int) $step['ms']);
+                    $this->WriteAttributeInteger('SeqWaitMs', $ms);
+                    $this->WriteAttributeFloat('SeqDue', microtime(true) + $ms / 1000);
+                    $this->SetTimerInterval('SequenceTimer', $ms);
+                    return true;
+
+                case 'closed':
+                    if ($this->state() === self::ST_CLOSED) {
+                        array_shift($steps);
+                        $this->WriteAttributeFloat('SeqDeadline', 0.0);
+                        if (!empty($step['ref'])) {
+                            $steps = array_values(array_filter($steps, function ($s) {
+                                return empty($s['ref']);
+                            }));
+                        }
+                        break;
+                    }
+                    $deadline = $this->ReadAttributeFloat('SeqDeadline');
+                    if ($deadline <= 0) {
+                        $deadline = microtime(true) + $step['ms'] / 1000;
+                        $this->WriteAttributeFloat('SeqDeadline', $deadline);
+                    }
+                    if (microtime(true) < $deadline) {
+                        $this->WriteAttributeString('Sequence', json_encode($steps));
+                        $this->SetTimerInterval('SequenceTimer', 500);
+                        return true;
+                    }
+                    $this->WriteAttributeFloat('SeqDeadline', 0.0);
+                    if (!empty($step['soft'])) {
+                        array_shift($steps);
+                        break;
+                    }
+                    $this->abortSequence('Tor wurde nicht geschlossen');
+                    $this->applyState(self::ST_FAULT, $this->ReadAttributeInteger('Direction'));
+                    $this->notify('Garage: Störung', 'Das Tor hat die Endlage "zu" nicht erreicht. Bitte vor Ort prüfen.', 'NotifyFault', 1);
+                    return false;
+
+                default:
+                    array_shift($steps);
+            }
+        }
+        $this->WriteAttributeString('Sequence', '[]');
+        return true;
     }
 
     private function sequenceActive(): bool
@@ -1106,11 +1268,13 @@ class Garagentor extends IPSModule
         $this->SetTimerInterval('SequenceTimer', 0);
         $this->WriteAttributeString('Sequence', '[]');
         $this->WriteAttributeFloat('SeqDeadline', 0.0);
+        $this->WriteAttributeFloat('SeqDue', 0.0);
     }
 
     private function abortSequence(string $reason, bool $actorProblem = false): void
     {
         $this->cancelSequence();
+        $this->endVentClose();
         $this->addLog('Modul', 'Sequenz abgebrochen: ' . $reason);
         if ($actorProblem) {
             $this->notify('Garage: Störung', 'Kein Impuls gesendet: ' . $reason . '. Das Tor wurde nicht bewegt.', 'NotifyFault', 1);
@@ -1671,6 +1835,7 @@ class Garagentor extends IPSModule
         if ($steps[0]['t'] !== 'closed' && $this->ReadAttributeInteger('SeqGoal') === self::CMD_OPEN) {
             // Öffnen aus niedriger Lüftung: Tor ist schon unten, nach der Pause genügt ein Impuls
             $steps = [['t' => 'wait', 'ms' => $this->ReadPropertyInteger('PauseMs')], ['t' => 'imp']];
+            $this->WriteAttributeFloat('SeqDue', 0.0);
             $this->WriteAttributeString('Sequence', json_encode($steps));
         }
         $this->processSequence();
@@ -1785,17 +1950,13 @@ class Garagentor extends IPSModule
 
         $source = 'Taster ' . IPS_GetName(IPS_GetParent($variableID)) . '/' . IPS_GetName($variableID);
 
-        // Tastendruck während einer laufenden Sequenz bricht ab und stoppt
+        $actions = array_unique($actions);
         if ($this->sequenceActive()) {
-            $this->cancelSequence();
-            $this->addLog($source, 'Sequenz durch Tastendruck abgebrochen');
-            if (in_array($this->state(), [self::ST_OPENING, self::ST_CLOSING], true)) {
-                $this->runCommand(self::CMD_STOP, $source);
-            }
-            return;
+            // Während einer laufenden Folge zählt nur eine Aktion, Stopp zuerst
+            $actions = in_array(self::CMD_STOP, $actions, true) ? [self::CMD_STOP] : array_slice($actions, 0, 1);
         }
         foreach ($actions as $action) {
-            $this->runCommand((int) $action, $source);
+            $this->runCommand((int) $action, $source, true);
         }
     }
 
@@ -1823,18 +1984,7 @@ class Garagentor extends IPSModule
         $this->WriteAttributeInteger('RemoteRow', $key['Row']);
         $this->WriteAttributeFloat('RemoteAt', $now);
 
-        if ($this->sequenceActive()) {
-            if ($key['Action'] === self::CMD_VENT && $this->ReadAttributeInteger('SeqGoal') === self::CMD_VENT) {
-                return; // Tor fährt schon in die Lüftung
-            }
-            $this->cancelSequence();
-            $this->addLog($key['Source'], 'Sequenz durch Tastendruck abgebrochen');
-            if (in_array($this->state(), [self::ST_OPENING, self::ST_CLOSING], true)) {
-                $this->runCommand(self::CMD_STOP, $key['Source']);
-            }
-            return;
-        }
-        $this->runCommand($key['Action'], $key['Source']);
+        $this->runCommand($key['Action'], $key['Source'], true);
     }
 
     private function onMotionTimer(): void
@@ -1886,6 +2036,7 @@ class Garagentor extends IPSModule
     private function openingFailed(): void
     {
         $this->cancelSequence();
+        $this->endVentClose();
         $bottom = $this->bottomClosed();
         $external = $this->ReadAttributeBoolean('External');
         $fromClosed = $external || $this->ReadAttributeString('MarkRun') === 'up';
@@ -2077,6 +2228,10 @@ class Garagentor extends IPSModule
 
     private function learnCloseStart(): void
     {
+        if ($this->commandLocked(true)) {
+            $this->formMessage('Das Tor wurde gerade erst bedient. Bitte kurz warten und dann erneut starten.');
+            return;
+        }
         // Der Sensor entscheidet, nicht der berechnete Status: Tor muss ganz offen stehen.
         if ($this->sensorClosed()) {
             $this->formMessage('Der Sensor meldet "zu". Bitte das Tor zuerst ganz öffnen, dann erneut starten.');
@@ -2086,6 +2241,8 @@ class Garagentor extends IPSModule
         $this->applyState(self::ST_OPEN, 1);
         $this->WriteAttributeFloat('LearnStart', microtime(true));
         $this->WriteAttributeString('LearnMode', 'close');
+        $this->WriteAttributeFloat('CommandAt', microtime(true));
+        $this->WriteAttributeBoolean('CommandAuto', false);
         $this->WriteAttributeFloat('LearnSensorAt', 0.0);
         if (!$this->sendImpulse()) {
             $this->WriteAttributeString('LearnMode', '');
@@ -2135,6 +2292,10 @@ class Garagentor extends IPSModule
 
     private function learnOpenStart(): void
     {
+        if ($this->commandLocked(true)) {
+            $this->formMessage('Das Tor wurde gerade erst bedient. Bitte kurz warten und dann erneut starten.');
+            return;
+        }
         if ($this->ReadAttributeString('LearnMode') !== '' && microtime(true) - $this->ReadAttributeFloat('LearnStart') < 130) {
             $this->formMessage('Es läuft bereits eine Messung. Bitte zuerst "Endlage erreicht" klicken.');
             return;
@@ -2148,6 +2309,8 @@ class Garagentor extends IPSModule
         // Startzeit vor dem Impuls setzen, damit nichts die Messung als "alt" ansieht
         $this->WriteAttributeFloat('LearnStart', microtime(true));
         $this->WriteAttributeString('LearnMode', 'open');
+        $this->WriteAttributeFloat('CommandAt', microtime(true));
+        $this->WriteAttributeBoolean('CommandAuto', false);
         if (!$this->sendImpulse()) {
             $this->WriteAttributeString('LearnMode', '');
             $this->formMessage('Impuls fehlgeschlagen: ' . $this->GetBuffer('ImpulseError'));
@@ -3128,6 +3291,9 @@ class Garagentor extends IPSModule
             if ($nowMin < $start || $nowMin > $start + 2 || ($done[$row['_key']] ?? '') === $today) {
                 continue;
             }
+            if ($nowMin < $start + 2 && $this->state() === self::ST_CLOSED && microtime(true) - $this->ReadAttributeFloat('MotionStart') < self::AUTO_REST) {
+                continue; // gerade erst zu: im Startfenster gleich noch einmal prüfen
+            }
             $done[$row['_key']] = $today;
             $this->WriteAttributeString('ScheduleDone', json_encode($done));
             $minutes = (int) $row['Duration'];
@@ -3146,12 +3312,9 @@ class Garagentor extends IPSModule
                 $this->addLog('Wochenplan', 'Feuchte passt: ' . $this->climateText($climate));
             }
             $this->addLog('Wochenplan', 'Lüftung für ' . ($this->ReadPropertyBoolean('HumControl') ? 'höchstens ' : '') . $minutes . ' Minuten (' . $row['Start'] . ')');
-            $this->WriteAttributeFloat('PlanVentStart', microtime(true));
-            $this->WriteAttributeBoolean('VentByAuto', false);
-            $this->WriteAttributeBoolean('VentCloseWarned', false);
-                $this->WriteAttributeFloat('VentCloseAt', microtime(true) + $minutes * 60);
-            $this->runCommand(self::CMD_VENT, 'Wochenplan');
-            $this->SetTimerInterval('VentCloseTimer', $minutes * 60000);
+            if (!$this->runCommand(self::CMD_VENT, 'Wochenplan', false, $minutes)) {
+                continue; // Grund steht im Protokoll
+            }
             $this->notify('Garage lüftet', 'Wochenplan: Tor fährt für ' . $minutes . ' Minuten in Lüftungsposition.', 'NotifyVentPlan');
         }
     }
@@ -3273,9 +3436,20 @@ class Garagentor extends IPSModule
         }
         $warn = max(0, $this->ReadPropertyInteger('VentWarnSec'));
         if ($warn > 0 && !$this->ReadAttributeBoolean('VentCloseWarned')) {
-            $this->WriteAttributeBoolean('VentCloseWarned', true);
-            $this->WriteAttributeFloat('VentCloseAt', microtime(true) + $warn);
-            $this->SetTimerInterval('VentCloseTimer', $warn * 1000);
+            if (!$this->lock()) {
+                $this->SetTimerInterval('VentCloseTimer', 5000);
+                return;
+            }
+            try {
+                if ($this->autoCloseBlocked() !== null) {
+                    return; // genau jetzt hat jemand das Tor bedient
+                }
+                $this->WriteAttributeBoolean('VentCloseWarned', true);
+                $this->WriteAttributeFloat('VentCloseAt', microtime(true) + $warn);
+                $this->SetTimerInterval('VentCloseTimer', $warn * 1000);
+            } finally {
+                $this->unlock();
+            }
             $this->addLog($source, 'Vorwarnung: Tor schließt in ' . $warn . ' Sekunden' . ($reason !== '' ? ' (' . $reason . ')' : ''));
             $this->notify('Garage schließt gleich', $source . ': Tor schließt in ' . $warn . ' Sekunden. Abbrechen: in der Kachel Stopp drücken.', 'NotifyVentPlan', 1);
             if ($this->GetValue('AlexaActive')) {
@@ -3283,15 +3457,24 @@ class Garagentor extends IPSModule
             }
             return;
         }
-        $this->endVentClose();
         $this->WriteAttributeFloat('LastAutoVentEnd', microtime(true));
-        $this->runCommand(self::CMD_CLOSE, $source);
+        if (!$this->runCommand(self::CMD_CLOSE, $source)) {
+            if ($this->ReadAttributeFloat('VentCloseAt') > 0) {
+                // Nicht von Hand bedient, aber auch nicht geschlossen: melden statt still offen bleiben
+                $this->endVentClose();
+                $this->notify('Lüftung beendet, Tor bleibt offen', $source . ': nicht automatisch geschlossen. Bitte selbst schließen.', 'NotifyVentPlan', 1);
+            }
+            return;
+        }
         $this->notify('Garage schließt', $source . ': Tor wird geschlossen.', 'NotifyVentPlan');
     }
 
     /** Grund, warum nicht automatisch geschlossen werden darf, oder null. */
     private function ventCloseBlocked(): ?string
     {
+        if (($this->ReadAttributeBoolean('StandContact') && !$this->sensorClosed()) || $this->GetBuffer('Settling') === '1') {
+            return 'der Kontakt nicht mehr „zu“ meldet und das Tor vielleicht gerade auffährt';
+        }
         if ($this->ReadPropertyBoolean('VentNoCloseNearby') && $this->ReadPropertyBoolean('GeofenceEnabled') && $this->GetValue('Nearby')) {
             return 'jemand in der Nähe ist (Geofence)';
         }
@@ -3330,7 +3513,7 @@ class Garagentor extends IPSModule
         if (!$this->GetValue('HumAutoActive') || !$this->humSensorsSet()) {
             return;
         }
-        if ($this->state() !== self::ST_CLOSED || $this->bottomClosed() === false || $this->ReadAttributeFloat('VentCloseAt') > 0) {
+        if ($this->autoVentBlocked() !== null || $this->ReadAttributeFloat('VentCloseAt') > 0) {
             return; // nur aus geschlossenem Tor, kein Eintrag nötig
         }
         if (!$this->inTimeWindow($this->ReadPropertyString('HumAutoFrom'), $this->ReadPropertyString('HumAutoTo'))) {
@@ -3347,12 +3530,9 @@ class Garagentor extends IPSModule
         }
         $minutes = max(1, $this->ReadPropertyInteger('HumAutoMaxMin'));
         $this->addLog('Feuchte-Automatik', 'Lüftung für höchstens ' . $minutes . ' Minuten (' . $this->climateText($climate) . ')');
-        $this->WriteAttributeFloat('PlanVentStart', microtime(true));
-        $this->WriteAttributeBoolean('VentByAuto', true);
-        $this->WriteAttributeBoolean('VentCloseWarned', false);
-        $this->WriteAttributeFloat('VentCloseAt', microtime(true) + $minutes * 60);
-        $this->runCommand(self::CMD_VENT, 'Feuchte-Automatik');
-        $this->SetTimerInterval('VentCloseTimer', $minutes * 60000);
+        if (!$this->runCommand(self::CMD_VENT, 'Feuchte-Automatik', false, $minutes)) {
+            return; // Grund steht im Protokoll
+        }
         $this->notify('Garage lüftet', 'Feuchte-Automatik: Tor fährt für höchstens ' . $minutes . ' Minuten in Lüftungsposition.', 'NotifyVentPlan');
     }
 
@@ -3369,6 +3549,8 @@ class Garagentor extends IPSModule
             $this->SetTimerInterval('VentCloseTimer', 0);
             return;
         }
+        // Die Vorwarnung könnte vor dem Neustart gewesen sein: lieber noch einmal warnen
+        $this->WriteAttributeBoolean('VentCloseWarned', false);
         $this->SetTimerInterval('VentCloseTimer', (int) max(5000, ($at - microtime(true)) * 1000));
     }
 
