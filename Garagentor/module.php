@@ -63,6 +63,16 @@ class Garagentor extends IPSModule
     // wenn das Tor so lange (Sekunden) ununterbrochen zu ist. Bedienung von Hand hat Vorrang.
     private const AUTO_SOURCES = ['Wochenplan', 'Feuchte-Automatik'];
     private const AUTO_REST = 60;
+    private const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+
+    // Schutz nach Stromausfall: erst ganz auf, dann ganz zu, danach ist die Lüftung wieder frei
+    private const POWER_OK = 0;
+    private const POWER_NEED_OPEN = 1;
+    private const POWER_NEED_CLOSE = 2;
+    // Meldungen des Aktors gelten als eigene, solange der letzte Impuls nicht länger her ist (s)
+    private const ACTOR_ECHO = 30;
+    // So lange nach dem Start von Symcon werden Statusmeldungen des Aktors nicht gewertet (s)
+    private const ACTOR_STARTUP = 300;
 
     // Geofence-Webhook: Sperre je Absender
     private const HOOK_MAX_FAILS = 5;
@@ -100,6 +110,16 @@ class Garagentor extends IPSModule
         $this->RegisterPropertyInteger('UnreachID', 0);
         $this->RegisterPropertyInteger('DutyCycleID', 0);
         $this->RegisterPropertyInteger('DutyCycleMax', 80);
+        // Überwachung der Kontakte (Wartungskanal 0)
+        $this->RegisterPropertyInteger('SensorLowBatID', 0);
+        $this->RegisterPropertyInteger('SensorUnreachID', 0);
+        $this->RegisterPropertyInteger('SensorBottomLowBatID', 0);
+        $this->RegisterPropertyInteger('SensorBottomUnreachID', 0);
+        // Schutz nach Stromausfall
+        $this->RegisterPropertyBoolean('PowerGuard', true);
+        $this->RegisterPropertyBoolean('PowerActorSignal', true);
+        $this->RegisterPropertyInteger('PowerVarID', 0);
+        $this->RegisterPropertyBoolean('PowerVarInvert', false);
 
         // Antrieb
         $this->RegisterPropertyInteger('DriveMode', self::MODE_OPEN_STOP_CLOSE_STOP);
@@ -166,6 +186,8 @@ class Garagentor extends IPSModule
         $this->RegisterPropertyInteger('HumAutoInterval', 30);
         $this->RegisterPropertyInteger('HumAutoMaxMin', 15);
         $this->RegisterPropertyInteger('HumAutoPauseMin', 60);
+        $this->RegisterPropertyString('HumAutoTimes', '[]');
+        // Bis 1.6.8 ein einzelnes Zeitfenster, wird einmalig in HumAutoTimes übernommen
         $this->RegisterPropertyString('HumAutoFrom', '08:00');
         $this->RegisterPropertyString('HumAutoTo', '20:00');
         // Absicherung automatisches Schließen nach Lüftung
@@ -271,14 +293,27 @@ class Garagentor extends IPSModule
         // Kontaktstand beim Erreichen einer Halteposition (Lüftung kann noch im "zu"-Bereich des Kontakts liegen)
         $this->RegisterAttributeBoolean('StandContact', false);
         $this->RegisterAttributeFloat('LastAutoVentEnd', 0.0);
+        $this->RegisterAttributeBoolean('HumTimesMigrated', false);
+        // Überwachung der Kontakte: gemeldete Störung und Zeitpunkt der letzten Nachricht
+        $this->RegisterAttributeString('ContactFault', '');
+        $this->RegisterAttributeInteger('ContactFaultAt', 0);
+        $this->RegisterAttributeString('ContactTold', '');
+        // Schutz nach Stromausfall
+        $this->RegisterAttributeInteger('PowerLock', self::POWER_OK);
+        $this->RegisterAttributeString('PowerReason', '');
+        $this->RegisterAttributeBoolean('PowerNotify', false);
+        $this->RegisterAttributeBoolean('CleanStop', true); // false, solange Symcon läuft
+        $this->RegisterAttributeFloat('KernelAt', 0.0);
+        $this->RegisterAttributeFloat('ActorForeignAt', 0.0);
 
         // Timer (rufen RequestAction mit dem Timernamen auf)
-        foreach (['SequenceTimer', 'MotionTimer', 'ConfirmTimer', 'PositionTimer', 'OpenTooLongTimer', 'ImpulseOffTimer', 'ReconnectTimer', 'NearbyTimer', 'PersistTimer', 'AlexaTimer', 'SafetyTimer', 'ScheduleTimer', 'VentCloseTimer', 'HumAutoTimer', 'LogTimer', 'TeachTimer', 'SettleTimer', 'BottomTimer'] as $timer) {
+        foreach (['SequenceTimer', 'MotionTimer', 'ConfirmTimer', 'PositionTimer', 'OpenTooLongTimer', 'ImpulseOffTimer', 'ReconnectTimer', 'NearbyTimer', 'PersistTimer', 'AlexaTimer', 'SafetyTimer', 'ScheduleTimer', 'VentCloseTimer', 'HumAutoTimer', 'LogTimer', 'TeachTimer', 'SettleTimer', 'BottomTimer', 'PowerTimer'] as $timer) {
             $this->RegisterTimer($timer, 0, 'IPS_RequestAction($_IPS[\'TARGET\'], \'' . $timer . '\', 0);');
         }
 
         $this->RequireParent(self::CLIENT_SOCKET);
         $this->RegisterMessage(0, IPS_KERNELSTARTED);
+        $this->RegisterMessage(0, IPS_KERNELSHUTDOWN);
 
         // Eigene Kachel für die Kachel-Visualisierung (HTML-SDK, ab Symcon 7.1)
         $this->SetVisualizationType(1);
@@ -332,20 +367,23 @@ class Garagentor extends IPSModule
             return;
         }
 
+        // Bleibt das beim nächsten Start so stehen, wurde Symcon nicht ordentlich beendet
+        $this->WriteAttributeBoolean('CleanStop', false);
+
         // Alte Protokolleinträge auch ohne neue Ereignisse löschen
         $this->cleanup();
         $this->SetTimerInterval('LogTimer', 3600000);
         $this->resumeTeach();
         // Einmalig: Rufnummern ohne Bedingung als "unsicher" kennzeichnen
         // und die Lüftungszeit in Prozent umrechnen
-        if (!$this->ReadAttributeBoolean('ConditionMigrated') || $this->ReadPropertyInteger('VentPercent') <= 0) {
+        if (!$this->ReadAttributeBoolean('ConditionMigrated') || !$this->ReadAttributeBoolean('HumTimesMigrated') || $this->ReadPropertyInteger('VentPercent') <= 0) {
             $this->SetTimerInterval('PersistTimer', 1000);
         }
 
         // Nachrichten neu registrieren
         foreach ($this->GetMessageList() as $senderID => $messages) {
             foreach ($messages as $message) {
-                if ($message !== IPS_KERNELSTARTED) {
+                if ($message !== IPS_KERNELSTARTED && $message !== IPS_KERNELSHUTDOWN) {
                     $this->UnregisterMessage($senderID, $message);
                 }
             }
@@ -374,6 +412,10 @@ class Garagentor extends IPSModule
         if ($bottomID > 0 && $bottomID !== $sensorID && IPS_VariableExists($bottomID)) {
             $this->RegisterReference($bottomID);
             $this->RegisterMessage($bottomID, VM_UPDATE);
+        }
+        foreach ($this->watchedVariables() as $variableID) {
+            $this->RegisterReference($variableID);
+            $this->RegisterMessage($variableID, VM_UPDATE);
         }
         foreach ($this->getButtons() as $button) {
             $this->RegisterReference($button['VariableID']);
@@ -412,6 +454,9 @@ class Garagentor extends IPSModule
             $this->resumeOpenTooLong();
         }
         $this->checkConnection();
+        $this->SetBuffer('HumWindow', '');
+        $this->checkHumTimes();
+        $this->checkContacts();
         $this->updateVentTimers();
         $this->resumeVentClose();
         $this->updateTile();
@@ -429,6 +474,7 @@ class Garagentor extends IPSModule
             '%UNSAFE%'  => $unsafeText,
             '%PIN%'     => $this->pinInfo(),
             '%TEACH%'   => $this->teachInfo(),
+            '%POWER%'   => $this->powerInfo(),
             '%FORMKEY%' => $this->formKey(),
         ];
         return strtr($form, array_map(function ($text) {
@@ -448,7 +494,19 @@ class Garagentor extends IPSModule
 
     public function MessageSink($TimeStamp, $SenderID, $Message, $Data)
     {
+        if ($Message === IPS_KERNELSHUTDOWN) {
+            $this->WriteAttributeBoolean('CleanStop', true);
+            return;
+        }
         if ($Message === IPS_KERNELSTARTED) {
+            $this->WriteAttributeFloat('KernelAt', microtime(true));
+            if (!$this->ReadAttributeBoolean('CleanStop')) {
+                $this->setPowerLock('Symcon wurde nicht ordentlich beendet (Stromausfall oder Absturz)');
+            }
+            if ($this->ReadAttributeInteger('PowerLock') !== self::POWER_OK && $this->ReadAttributeBoolean('PowerNotify')) {
+                // Router und Internet sind nach einem Stromausfall oft erst nach Minuten wieder da
+                $this->SetTimerInterval('PowerTimer', 300000);
+            }
             if ($this->sequenceActive()) {
                 // Timer überleben den Neustart nicht: angefangene Folge nicht irgendwann fortsetzen
                 $this->abortSequence('Neustart von Symcon');
@@ -477,6 +535,10 @@ class Garagentor extends IPSModule
             if ($Data[1]) {
                 $this->SetTimerInterval('BottomTimer', self::BOTTOM_MS); // entprellen, danach auswerten
             }
+            return;
+        }
+        if (in_array($SenderID, $this->watchedVariables(), true)) {
+            $this->onWatched($SenderID, $Data[0], (bool) $Data[1]);
             return;
         }
         $remoteKeys = $this->getRemoteKeys();
@@ -527,6 +589,21 @@ class Garagentor extends IPSModule
             case 'OpenPin':
                 $this->openWithPin((string) $Value);
                 break;
+            case 'PowerTimer':
+                $this->onPowerTimer();
+                break;
+            case 'PowerReport':
+                if ($this->formAllowed($Value, true)) {
+                    $this->setPowerLock('im Formular gemeldet');
+                    $this->formMessage($this->powerLocked() ? 'Die Lüftung ist gesperrt, bis das Tor einmal ganz auf und ganz zu gefahren ist.' : 'Der Schutz nach Stromausfall ist ausgeschaltet.');
+                }
+                break;
+            case 'PowerRelease':
+                if ($this->formAllowed($Value, true)) {
+                    $this->clearPowerLock('Formular', 'Sperre nach Stromausfall von Hand aufgehoben');
+                    $this->formMessage('Die Sperre ist aufgehoben.');
+                }
+                break;
             case 'PinSet':
                 $this->setPin($Value);
                 break;
@@ -569,8 +646,13 @@ class Garagentor extends IPSModule
             case 'HumAutoActive':
                 $this->SetValue('HumAutoActive', (bool) $Value);
                 $this->addLog('Visualisierung', 'Feuchte-Automatik ' . ($Value ? 'eingeschaltet' : 'ausgeschaltet'));
+                $this->SetBuffer('HumWindow', '');
                 $this->updateVentTimers();
                 $this->updateTile();
+                if ($Value && count($this->humAutoTimes()) === 0) {
+                    $this->addLog('Feuchte-Automatik', 'Keine gültige Zeit eingetragen: Die Automatik startet nicht');
+                    $this->tileNotice('Feuchte-Automatik: keine Zeiten eingetragen');
+                }
                 break;
             case 'VentPlanActive':
             case 'AlexaActive':
@@ -982,6 +1064,13 @@ class Garagentor extends IPSModule
         if ($this->sequenceActive() || $this->ReadAttributeString('LearnMode') !== '') {
             return 'Tor wird gerade bedient';
         }
+        if ($this->powerLocked()) {
+            return $this->powerText();
+        }
+        $fault = $this->contactFault();
+        if ($fault !== '') {
+            return $fault;
+        }
         // Nach Neustart oder "Übernehmen" gilt das Tor bei Kontakt "zu" als geschlossen, obwohl es
         // gerade anfahren könnte. Deshalb muss es erst eine Weile unverändert zu sein.
         $closedFor = microtime(true) - $this->ReadAttributeFloat('MotionStart');
@@ -1109,6 +1198,13 @@ class Garagentor extends IPSModule
                 return null;
 
             case self::CMD_VENT:
+                if ($this->powerLocked()) {
+                    $this->addLog($source, 'Lüftung nicht gestartet: ' . $this->powerText());
+                    if ($source === 'Visualisierung') {
+                        $this->tileNotice('Lüftung gesperrt. ' . $this->powerText());
+                    }
+                    return null;
+                }
                 if ($mode === self::MODE_OPEN_CLOSE) {
                     $this->addLog($source, 'Lüftung braucht die Impulsfolge Auf-Stopp-Zu-Stopp');
                     return null;
@@ -1825,6 +1921,7 @@ class Garagentor extends IPSModule
 
     private function reachedClosed(string $message): void
     {
+        $this->powerClosed();
         $this->commitMark('down');
         $this->applyState(self::ST_CLOSED, -1);
         $this->addLog('Modul', $message);
@@ -1856,7 +1953,7 @@ class Garagentor extends IPSModule
     private function commitMark(string $run): void
     {
         $at = $this->ReadAttributeFloat('MarkAt');
-        if ($this->ReadAttributeString('MarkRun') === $run && $at > 0) {
+        if ($this->ReadAttributeString('MarkRun') === $run && $at > 0 && !$this->powerLocked()) { // nach Stromausfall nichts Falsches lernen
             $this->saveMark($run, (int) round(($at - $this->ReadAttributeFloat('LastImpulse')) * 1000));
         }
         $this->startMark('', false);
@@ -2000,6 +2097,7 @@ class Garagentor extends IPSModule
                 $this->openingFailed();
                 return;
             }
+            $this->powerOpened();
             $this->commitMark('up');
             $this->applyState(self::ST_OPEN, 1);
             $this->addLog('Modul', 'Tor offen (Laufzeit abgelaufen)');
@@ -2154,6 +2252,9 @@ class Garagentor extends IPSModule
                 $changed = true;
                 $this->addLog('Modul', 'Alexa-Wiederholung (' . $aMin . ' min, ' . $aCount . 'x) in die Überwachung übernommen');
             }
+        }
+        if (!$this->ReadAttributeBoolean('HumTimesMigrated')) {
+            $changed = $this->migrateHumTimes() || $changed;
         }
         if (!$this->ReadAttributeBoolean('ConditionMigrated')) {
             $changed = $this->migrateConditions() || $changed;
@@ -2843,6 +2944,7 @@ class Garagentor extends IPSModule
             'lastCaller' => (string) $this->GetValue('LastCaller'),
             'nearby'     => $this->ReadPropertyBoolean('GeofenceEnabled') ? (bool) $this->GetValue('Nearby') : null,
             'contact'    => $this->sensorClosed(),
+            'hint'       => $this->tileHint(),
             'climate'    => ($this->ReadPropertyInteger('HumInHumID') > 0) ? $this->climateText($this->climate()) : '',
         ]);
     }
@@ -3273,10 +3375,11 @@ class Garagentor extends IPSModule
     private function onScheduleTimer(): void
     {
         $this->humWatch();
+        $this->humWindowStart();
         if (!$this->GetValue('VentPlanActive')) {
             return;
         }
-        $days = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+        $days = self::WEEKDAYS;
         $today = date('Y-m-d');
         $dayKey = $days[(int) date('N') - 1];
         $nowMin = (int) date('G') * 60 + (int) date('i');
@@ -3300,6 +3403,11 @@ class Garagentor extends IPSModule
 
             if ($this->state() !== self::ST_CLOSED || $this->bottomClosed() === false) {
                 $this->addLog('Wochenplan', 'Lüftung ' . $row['Start'] . ' übersprungen: Tor ist ' . ($this->state() === self::ST_CLOSED ? 'nicht ganz zu' : self::STATE_NAMES[$this->state()]));
+                continue;
+            }
+            $blocked = $this->autoVentBlocked();
+            if ($blocked !== null) {
+                $this->addLog('Wochenplan', 'Lüftung ' . $row['Start'] . ' übersprungen: ' . $blocked);
                 continue;
             }
             if ($this->ReadPropertyBoolean('HumControl')) {
@@ -3472,6 +3580,14 @@ class Garagentor extends IPSModule
     /** Grund, warum nicht automatisch geschlossen werden darf, oder null. */
     private function ventCloseBlocked(): ?string
     {
+        if ($this->powerLocked()) {
+            return 'es einen Stromausfall gegeben haben könnte und der Antrieb dann vielleicht auffährt statt zu';
+        }
+        foreach (['SensorUnreachID', 'SensorBottomUnreachID'] as $property) {
+            if ($this->contactFlag($property)) {
+                return 'der Torkontakt nicht erreichbar ist';
+            }
+        }
         if (($this->ReadAttributeBoolean('StandContact') && !$this->sensorClosed()) || $this->GetBuffer('Settling') === '1') {
             return 'der Kontakt nicht mehr „zu“ meldet und das Tor vielleicht gerade auffährt';
         }
@@ -3507,6 +3623,104 @@ class Garagentor extends IPSModule
         $this->SetTimerInterval('HumAutoTimer', $auto ? max(5, $this->ReadPropertyInteger('HumAutoInterval')) * 60000 : 0);
     }
 
+    /** Gültige Zeilen der Zeitliste für die Feuchte-Automatik. */
+    private function humAutoTimes(): array
+    {
+        $rows = [];
+        foreach (json_decode($this->ReadPropertyString('HumAutoTimes'), true) ?: [] as $row) {
+            if (is_array($row) && !empty($row['Active']) && $this->humRowValid($row)) {
+                $rows[] = $row;
+            }
+        }
+        return $rows;
+    }
+
+    private function humRowValid(array $row): bool
+    {
+        $days = array_filter(self::WEEKDAYS, function ($day) use ($row) {
+            return !empty($row[$day]);
+        });
+        return count($days) > 0 && $this->parseTime((string) ($row['From'] ?? '')) !== null && $this->parseTime((string) ($row['To'] ?? '')) !== null;
+    }
+
+    /**
+     * Darf die Feuchte-Automatik jetzt starten? Nur innerhalb einer Zeile. Ohne gültige Zeile nie.
+     * Ein Zeitraum über Mitternacht gehört zu dem Tag, an dem er beginnt. Gleiche Zeiten = ganzer Tag.
+     */
+    private function humAutoAllowed(): bool
+    {
+        $today = (int) date('N') - 1;
+        $yesterday = ($today + 6) % 7;
+        $now = (int) date('G') * 60 + (int) date('i');
+        foreach ($this->humAutoTimes() as $row) {
+            $from = $this->parseTime((string) $row['From']) % 1440;
+            $to = $this->parseTime((string) $row['To']);
+            $onToday = !empty($row[self::WEEKDAYS[$today]]);
+            if ($from === $to || ($from === 0 && $to === 1440)) {
+                $allowed = $onToday;
+            } elseif ($from < $to) {
+                $allowed = $onToday && $now >= $from && $now < $to;
+            } else {
+                $allowed = ($onToday && $now >= $from) || (!empty($row[self::WEEKDAYS[$yesterday]]) && $now < $to);
+            }
+            if ($allowed) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Zu Beginn eines Zeitraums gleich prüfen, sonst könnte ein kurzer Zeitraum zwischen zwei Prüfungen liegen. */
+    private function humWindowStart(): void
+    {
+        if (!$this->GetValue('HumAutoActive')) {
+            return;
+        }
+        $before = $this->GetBuffer('HumWindow');
+        $now = $this->humAutoAllowed() ? '1' : '0';
+        $this->SetBuffer('HumWindow', $now);
+        if ($before === '0' && $now === '1') {
+            $this->onHumAutoTimer();
+        }
+    }
+
+    /** Hinweis auf unvollständige Zeilen, höchstens einmal je Stand der Liste. */
+    private function checkHumTimes(): void
+    {
+        $list = $this->ReadPropertyString('HumAutoTimes');
+        if ($this->GetBuffer('HumTimesChecked') === md5($list)) {
+            return;
+        }
+        $this->SetBuffer('HumTimesChecked', md5($list));
+        foreach (json_decode($list, true) ?: [] as $index => $row) {
+            if (!empty($row['Active']) && !$this->humRowValid($row)) {
+                $this->addLog('Feuchte-Automatik', 'Zeile ' . ($index + 1) . ' der Zeiten wird ignoriert: Wochentag oder Uhrzeit (HH:MM) fehlt');
+            }
+        }
+    }
+
+    /** Einmalig: das frühere einzelne Zeitfenster als erste Zeile übernehmen. */
+    private function migrateHumTimes(): bool
+    {
+        $this->WriteAttributeBoolean('HumTimesMigrated', true);
+        if (count(json_decode($this->ReadPropertyString('HumAutoTimes'), true) ?: []) > 0) {
+            return false;
+        }
+        $from = trim($this->ReadPropertyString('HumAutoFrom'));
+        $to = trim($this->ReadPropertyString('HumAutoTo'));
+        if ($this->parseTime($from) === null || $this->parseTime($to) === null || $this->parseTime($from) === $this->parseTime($to)) {
+            $from = '00:00'; // bisher: leer, ungültig oder gleich = immer
+            $to = '24:00';
+        }
+        $row = ['Active' => true];
+        foreach (self::WEEKDAYS as $day) {
+            $row[$day] = true;
+        }
+        IPS_SetProperty($this->InstanceID, 'HumAutoTimes', json_encode([$row + ['From' => $from, 'To' => $to]]));
+        $this->addLog('Modul', 'Feuchte-Automatik: bisheriges Zeitfenster ' . $from . ' bis ' . $to . ' in die Zeitliste übernommen');
+        return true;
+    }
+
     /** Feuchte-Automatik: lüftet ohne feste Termine, wenn die Werte passen. Nur aus "zu". */
     private function onHumAutoTimer(): void
     {
@@ -3516,7 +3730,7 @@ class Garagentor extends IPSModule
         if ($this->autoVentBlocked() !== null || $this->ReadAttributeFloat('VentCloseAt') > 0) {
             return; // nur aus geschlossenem Tor, kein Eintrag nötig
         }
-        if (!$this->inTimeWindow($this->ReadPropertyString('HumAutoFrom'), $this->ReadPropertyString('HumAutoTo'))) {
+        if (!$this->humAutoAllowed()) {
             return;
         }
         $pause = $this->ReadPropertyInteger('HumAutoPauseMin') * 60;
@@ -3552,6 +3766,237 @@ class Garagentor extends IPSModule
         // Die Vorwarnung könnte vor dem Neustart gewesen sein: lieber noch einmal warnen
         $this->WriteAttributeBoolean('VentCloseWarned', false);
         $this->SetTimerInterval('VentCloseTimer', (int) max(5000, ($at - microtime(true)) * 1000));
+    }
+
+    // ------------------------------------------------------------------
+    // Überwachung der Kontakte und Schutz nach Stromausfall
+    // ------------------------------------------------------------------
+
+    /** Variablen, die nur überwacht werden (Kontakte, Aktor, Strommeldung). */
+    private function watchedVariables(): array
+    {
+        $ids = [];
+        foreach (['SensorLowBatID', 'SensorUnreachID', 'SensorBottomLowBatID', 'SensorBottomUnreachID', 'UnreachID', 'PowerVarID'] as $property) {
+            $ids[] = $this->ReadPropertyInteger($property);
+        }
+        $ids[] = $this->actorStateID();
+        return array_values(array_unique(array_filter($ids, function ($id) {
+            return $id > 0 && $id !== $this->ReadPropertyInteger('SensorID') && $id !== $this->ReadPropertyInteger('SensorBottomID') && IPS_VariableExists($id);
+        })));
+    }
+
+    private function actorStateID(): int
+    {
+        $actorID = $this->ReadPropertyInteger('ActorID');
+        return $actorID > 0 && IPS_InstanceExists($actorID) ? (int) @IPS_GetObjectIDByIdent('STATE', $actorID) : 0;
+    }
+
+    private function onWatched(int $variableID, $value, bool $changed): void
+    {
+        if ($changed && $variableID === $this->ReadPropertyInteger('UnreachID') && $value) {
+            $this->setPowerLock('der Aktor war nicht erreichbar');
+        }
+        if ($changed && $variableID === $this->ReadPropertyInteger('PowerVarID') && $this->powerVarActive()) {
+            $this->setPowerLock('die gewählte Variable meldet einen Stromausfall');
+        }
+        if ($variableID === $this->actorStateID()) {
+            $this->onActorState((bool) $value);
+        }
+        $this->checkContacts();
+    }
+
+    /**
+     * Bekommt der Aktor wieder Strom, sendet er von selbst seinen Status (aus). Eine solche Meldung ohne
+     * eigenen Impuls ist das beste Zeichen, dass die Garage ohne Strom war.
+     */
+    private function onActorState(bool $on): void
+    {
+        $now = microtime(true);
+        $own = abs($now - $this->ReadAttributeFloat('LastImpulse')) < self::ACTOR_ECHO;
+        if (!$this->ReadPropertyBoolean('PowerActorSignal') || $own) {
+            return;
+        }
+        if ($on) {
+            // Jemand anderes hat den Aktor geschaltet (Zentrale, Taste am Gerät): kein Stromausfall
+            $this->WriteAttributeFloat('ActorForeignAt', $now);
+            $this->addLog('Aktor', 'Impuls kam nicht vom Modul, der Torstatus kann falsch sein');
+            return;
+        }
+        if (abs($now - $this->ReadAttributeFloat('ActorForeignAt')) < self::ACTOR_ECHO || abs($now - $this->ReadAttributeFloat('KernelAt')) < self::ACTOR_STARTUP) {
+            return; // Ende eines fremden Impulses, oder Symcon liest nach dem Start alle Werte neu ein
+        }
+        $this->setPowerLock('der Aktor hat sich ohne Impuls gemeldet, wie nach der Rückkehr des Stroms');
+    }
+
+    private function powerVarActive(): bool
+    {
+        $id = $this->ReadPropertyInteger('PowerVarID');
+        return $id > 0 && IPS_VariableExists($id) && ((bool) GetValue($id)) !== $this->ReadPropertyBoolean('PowerVarInvert');
+    }
+
+    /** Verdacht auf Stromausfall: Lüftung sperren, bis das Tor einmal ganz auf und ganz zu war. */
+    private function setPowerLock(string $reason): void
+    {
+        if (!$this->ReadPropertyBoolean('PowerGuard')) {
+            return;
+        }
+        $known = $this->ReadAttributeInteger('PowerLock') !== self::POWER_OK;
+        $this->WriteAttributeInteger('PowerLock', self::POWER_NEED_OPEN);
+        $this->WriteAttributeString('PowerReason', $reason);
+        $this->addLog('Stromausfall', 'Verdacht auf Stromausfall: ' . $reason . '. Lüftung gesperrt, bis das Tor einmal ganz auf und ganz zu gefahren ist');
+        if (!$known) {
+            $this->WriteAttributeBoolean('PowerNotify', true);
+            $this->SetTimerInterval('PowerTimer', 60000);
+        }
+        $this->UpdateFormField('PowerInfo', 'caption', $this->powerInfo());
+        $this->updateTile();
+    }
+
+    private function onPowerTimer(): void
+    {
+        $this->SetTimerInterval('PowerTimer', 0);
+        if (!$this->ReadAttributeBoolean('PowerNotify') || !$this->powerLocked()) {
+            return;
+        }
+        $this->WriteAttributeBoolean('PowerNotify', false);
+        $this->notify('Garage: Stromausfall?', 'Verdacht auf Stromausfall: ' . $this->ReadAttributeString('PowerReason') . '. Die Lüftung ist gesperrt. Bitte das Tor vor Ort einmal ganz öffnen und ganz schließen, über Kachel, Taster oder Homematic-Handsender.', 'NotifyFault', 1);
+    }
+
+    private function clearPowerLock(string $source, string $message): void
+    {
+        if ($this->ReadAttributeInteger('PowerLock') === self::POWER_OK) {
+            return;
+        }
+        $this->WriteAttributeInteger('PowerLock', self::POWER_OK);
+        $this->WriteAttributeString('PowerReason', '');
+        $this->WriteAttributeBoolean('PowerNotify', false);
+        $this->SetTimerInterval('PowerTimer', 0);
+        $this->addLog($source, $message);
+        $this->UpdateFormField('PowerInfo', 'caption', $this->powerInfo());
+        $this->updateTile();
+    }
+
+    private function powerLocked(): bool
+    {
+        return $this->ReadPropertyBoolean('PowerGuard') && $this->ReadAttributeInteger('PowerLock') !== self::POWER_OK;
+    }
+
+    private function powerText(): string
+    {
+        return $this->ReadAttributeInteger('PowerLock') === self::POWER_NEED_CLOSE
+            ? 'Verdacht auf Stromausfall, Tor noch einmal ganz schließen'
+            : 'Verdacht auf Stromausfall, Tor erst ganz öffnen und dann ganz schließen';
+    }
+
+    private function powerInfo(): string
+    {
+        if (!$this->ReadPropertyBoolean('PowerGuard')) {
+            return 'Schutz nach Stromausfall: ausgeschaltet';
+        }
+        return $this->powerLocked()
+            ? 'Schutz nach Stromausfall: Lüftung gesperrt (' . $this->ReadAttributeString('PowerReason') . '). ' . $this->powerText() . '.'
+            : 'Schutz nach Stromausfall: aktiv, kein Verdacht';
+    }
+
+    /** Erster Schritt der Freigabe: Das Modul hat das Tor bis zum Ende der Laufzeit aufgefahren. */
+    private function powerOpened(): void
+    {
+        if ($this->ReadAttributeInteger('PowerLock') === self::POWER_NEED_OPEN && !$this->ReadAttributeBoolean('External')) {
+            $this->WriteAttributeInteger('PowerLock', self::POWER_NEED_CLOSE);
+            $this->addLog('Stromausfall', 'Tor ist ganz aufgefahren, jetzt noch einmal ganz schließen');
+            $this->UpdateFormField('PowerInfo', 'caption', $this->powerInfo());
+        }
+    }
+
+    /**
+     * Zweiter Schritt: volle Fahrt von "offen" bis "zu", vom Kontakt bestätigt. Der Kontakt muss etwa zur
+     * gewohnten Zeit umschalten, sonst war das Tor nicht ganz offen oder der Antrieb fuhr anders.
+     */
+    private function powerClosed(): void
+    {
+        $at = $this->ReadAttributeFloat('MarkAt');
+        if ($this->ReadAttributeInteger('PowerLock') !== self::POWER_NEED_CLOSE || $this->ReadAttributeString('MarkRun') !== 'down' || $at <= 0) {
+            return;
+        }
+        $ms = ($at - $this->ReadAttributeFloat('LastImpulse')) * 1000;
+        $known = $this->markMs('MarkDown');
+        if ($known > 0 && abs($ms - $known) > 0.25 * $known) {
+            $this->WriteAttributeInteger('PowerLock', self::POWER_NEED_OPEN);
+            $this->addLog('Stromausfall', 'Fahrzeit bis zum Kontakt passt nicht (' . round($ms / 1000, 1) . ' s statt ' . round($known / 1000, 1) . ' s): Lüftung bleibt gesperrt, bitte noch einmal ganz öffnen und schließen');
+            $this->notify('Garage: Lüftung bleibt gesperrt', 'Die Fahrzeit beim Schließen passt nicht zur gewohnten Zeit. Bitte das Tor vor Ort noch einmal ganz öffnen und ganz schließen.', 'NotifyFault', 1);
+            $this->UpdateFormField('PowerInfo', 'caption', $this->powerInfo());
+            return;
+        }
+        $this->clearPowerLock('Stromausfall', 'Tor war einmal ganz auf und ganz zu: Lüftung wieder frei');
+        $this->notify('Garage: Lüftung wieder frei', 'Das Tor ist einmal ganz auf und ganz zu gefahren. Lüftung, Wochenplan und Feuchte-Automatik sind wieder frei.', 'NotifyFault');
+    }
+
+    /** Meldet die gewählte Wartungsvariable eine Störung? Eine fehlende Variable zählt als Störung. */
+    private function contactFlag(string $property): bool
+    {
+        $id = $this->ReadPropertyInteger($property);
+        return $id > 0 && $this->contactUsed($property) && (!IPS_VariableExists($id) || (bool) GetValue($id));
+    }
+
+    private function contactUsed(string $property): bool
+    {
+        return strpos($property, 'SensorBottom') !== 0 || $this->ReadPropertyInteger('SensorBottomID') > 0;
+    }
+
+    /** Störung der Torkontakte als Text, leer = alles in Ordnung. */
+    private function contactFault(): string
+    {
+        $texts = [
+            'SensorUnreachID'       => 'Torkontakt ist nicht erreichbar',
+            'SensorLowBatID'        => 'Batterie des Torkontakts ist schwach',
+            'SensorBottomUnreachID' => 'Kontakt unten ist nicht erreichbar',
+            'SensorBottomLowBatID'  => 'Batterie des Kontakts unten ist schwach',
+        ];
+        $faults = [];
+        foreach ($texts as $property => $text) {
+            if ($this->contactFlag($property)) {
+                $faults[] = $text;
+            }
+        }
+        return implode(', ', $faults);
+    }
+
+    /** Neue oder behobene Störung melden, dieselbe Störung höchstens einmal pro Stunde. */
+    private function checkContacts(): void
+    {
+        $fault = $this->contactFault();
+        $old = $this->ReadAttributeString('ContactFault');
+        if ($fault === $old) {
+            return;
+        }
+        $this->WriteAttributeString('ContactFault', $fault);
+        $this->addLog('Kontakt', $fault !== '' ? $fault . ': Wochenplan und Feuchte-Automatik starten nicht' : 'Torkontakt ist wieder in Ordnung');
+        if ($fault !== '') {
+            if ($fault !== $this->GetBuffer('ContactLast') || abs(time() - $this->ReadAttributeInteger('ContactFaultAt')) >= 3600) {
+                $this->SetBuffer('ContactLast', $fault);
+                $this->WriteAttributeInteger('ContactFaultAt', time());
+                $this->WriteAttributeString('ContactTold', $fault);
+                $this->notify('Garage: Torkontakt prüfen', $fault . '. Wochenplan und Feuchte-Automatik starten nicht, bis das behoben ist.', 'NotifyFault', 1);
+            }
+        } elseif ($this->ReadAttributeString('ContactTold') !== '') {
+            $this->WriteAttributeString('ContactTold', '');
+            $this->notify('Garage: Torkontakt wieder in Ordnung', 'Wochenplan und Feuchte-Automatik dürfen wieder starten.', 'NotifyFault');
+        }
+        $this->updateTile();
+    }
+
+    /** Dauerhafter Hinweis in der Kachel. */
+    private function tileHint(): string
+    {
+        $hints = [];
+        if ($this->powerLocked()) {
+            $hints[] = 'Lüftung gesperrt: ' . $this->powerText();
+        }
+        $fault = $this->contactFault();
+        if ($fault !== '') {
+            $hints[] = $fault . ', Automatik und Plan starten nicht';
+        }
+        return implode('. ', $hints);
     }
 
     // ------------------------------------------------------------------
@@ -3685,7 +4130,8 @@ class Garagentor extends IPSModule
         if (!preg_match('/^\s*(\d{1,2}):(\d{2})\s*$/', $value, $m)) {
             return null;
         }
-        return ((int) $m[1]) * 60 + (int) $m[2];
+        $minutes = ((int) $m[1]) * 60 + (int) $m[2];
+        return (int) $m[2] < 60 && $minutes <= 1440 ? $minutes : null;
     }
 
     private function countImpulses(array $steps): int

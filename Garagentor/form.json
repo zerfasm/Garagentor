@@ -74,6 +74,30 @@
                     "suffix": "%",
                     "minimum": 1,
                     "maximum": 100
+                },
+                {
+                    "type": "Label",
+                    "caption": "Optional: Kontakte überwachen. Ist die Batterie schwach oder der Kontakt nicht erreichbar, kommt eine Meldung, und Wochenplan und Feuchte-Automatik starten nicht. Die Variablen stehen im Wartungskanal 0 des Kontakts."
+                },
+                {
+                    "type": "SelectVariable",
+                    "name": "SensorLowBatID",
+                    "caption": "Kontaktsensor: Batterie schwach (LOWBAT oder LOW_BAT)"
+                },
+                {
+                    "type": "SelectVariable",
+                    "name": "SensorUnreachID",
+                    "caption": "Kontaktsensor: nicht erreichbar (UNREACH)"
+                },
+                {
+                    "type": "SelectVariable",
+                    "name": "SensorBottomLowBatID",
+                    "caption": "Kontakt unten: Batterie schwach (LOWBAT oder LOW_BAT)"
+                },
+                {
+                    "type": "SelectVariable",
+                    "name": "SensorBottomUnreachID",
+                    "caption": "Kontakt unten: nicht erreichbar (UNREACH)"
                 }
             ]
         },
@@ -587,6 +611,40 @@
         },
         {
             "type": "ExpansionPanel",
+            "caption": "Schutz nach Stromausfall",
+            "items": [
+                {
+                    "type": "Label",
+                    "caption": "Nach einem Stromausfall kennt der Antrieb seine Position vielleicht nicht mehr. Bei Verdacht sperrt das Modul die Lüftung (Automatik, Wochenplan und von Hand), bis das Tor einmal ganz auf und ganz zu gefahren ist. Öffnen, Schließen und Stopp gehen weiter."
+                },
+                {
+                    "type": "CheckBox",
+                    "name": "PowerGuard",
+                    "caption": "Lüftung nach Verdacht auf Stromausfall sperren"
+                },
+                {
+                    "type": "CheckBox",
+                    "name": "PowerActorSignal",
+                    "caption": "Statusmeldung des Aktors ohne eigenen Impuls als Verdacht werten (empfohlen)"
+                },
+                {
+                    "type": "SelectVariable",
+                    "name": "PowerVarID",
+                    "caption": "Optional: Variable, die einen Stromausfall meldet (true = Strom weg)"
+                },
+                {
+                    "type": "CheckBox",
+                    "name": "PowerVarInvert",
+                    "caption": "Variable invertieren (true = Strom da)"
+                },
+                {
+                    "type": "Label",
+                    "caption": "Weitere Anzeichen: Symcon wurde nicht ordentlich beendet, oder der Aktor ist nicht erreichbar (UNREACH-Variable unter „Geräte“). Kurze Ausfälle werden nicht sicher erkannt. Im Zweifel unten „Stromausfall melden“ drücken."
+                }
+            ]
+        },
+        {
+            "type": "ExpansionPanel",
             "caption": "Geofence-Webhook (EgiGeoZone)",
             "items": [
                 {
@@ -871,19 +929,108 @@
                     ]
                 },
                 {
-                    "type": "RowLayout",
-                    "items": [
+                    "type": "List",
+                    "name": "HumAutoTimes",
+                    "caption": "Erlaubte Zeiten für die Feuchte-Automatik",
+                    "rowCount": 6,
+                    "add": true,
+                    "delete": true,
+                    "columns": [
                         {
-                            "type": "ValidationTextBox",
-                            "name": "HumAutoFrom",
-                            "caption": "Erlaubt von (HH:MM)"
+                            "caption": "Aktiv",
+                            "name": "Active",
+                            "width": "60px",
+                            "add": true,
+                            "edit": {
+                                "type": "CheckBox"
+                            }
                         },
                         {
-                            "type": "ValidationTextBox",
-                            "name": "HumAutoTo",
-                            "caption": "bis (HH:MM)"
+                            "caption": "Mo",
+                            "name": "Mon",
+                            "width": "45px",
+                            "add": true,
+                            "edit": {
+                                "type": "CheckBox"
+                            }
+                        },
+                        {
+                            "caption": "Di",
+                            "name": "Tue",
+                            "width": "45px",
+                            "add": true,
+                            "edit": {
+                                "type": "CheckBox"
+                            }
+                        },
+                        {
+                            "caption": "Mi",
+                            "name": "Wed",
+                            "width": "45px",
+                            "add": true,
+                            "edit": {
+                                "type": "CheckBox"
+                            }
+                        },
+                        {
+                            "caption": "Do",
+                            "name": "Thu",
+                            "width": "45px",
+                            "add": true,
+                            "edit": {
+                                "type": "CheckBox"
+                            }
+                        },
+                        {
+                            "caption": "Fr",
+                            "name": "Fri",
+                            "width": "45px",
+                            "add": true,
+                            "edit": {
+                                "type": "CheckBox"
+                            }
+                        },
+                        {
+                            "caption": "Sa",
+                            "name": "Sat",
+                            "width": "45px",
+                            "add": true,
+                            "edit": {
+                                "type": "CheckBox"
+                            }
+                        },
+                        {
+                            "caption": "So",
+                            "name": "Sun",
+                            "width": "45px",
+                            "add": true,
+                            "edit": {
+                                "type": "CheckBox"
+                            }
+                        },
+                        {
+                            "caption": "Von (HH:MM)",
+                            "name": "From",
+                            "width": "110px",
+                            "add": "08:00",
+                            "edit": {
+                                "type": "ValidationTextBox"
+                            }
+                        },
+                        {
+                            "caption": "Bis (HH:MM)",
+                            "name": "To",
+                            "width": "auto",
+                            "add": "20:00",
+                            "edit": {
+                                "type": "ValidationTextBox"
+                            }
                         }
                     ]
+                },
+                {
+                    "type": "Label",
+                    "caption": "In diesen Zeiten darf die Automatik starten. Ohne gültige Zeile startet sie nie. Ein Zeitraum über Mitternacht (z. B. 20:00 bis 06:00) gehört zu dem Tag, an dem er beginnt. 00:00 bis 24:00 = ganzer Tag. Eine Lüftung, die kurz vor „Bis“ startet, läuft noch zu Ende."
                 },
                 {
                     "type": "Label",
@@ -1267,6 +1414,26 @@
                     "type": "Button",
                     "caption": "Anlernmodus beenden",
                     "onClick": "IPS_RequestAction($id, 'TeachStop', 0);"
+                }
+            ]
+        },
+        {
+            "type": "Label",
+            "name": "PowerInfo",
+            "caption": "%POWER%"
+        },
+        {
+            "type": "RowLayout",
+            "items": [
+                {
+                    "type": "Button",
+                    "caption": "Stromausfall melden (Lüftung sperren)",
+                    "onClick": "IPS_RequestAction($id, 'PowerReport', json_encode(['k' => '%FORMKEY%']));"
+                },
+                {
+                    "type": "Button",
+                    "caption": "Sperre aufheben",
+                    "onClick": "IPS_RequestAction($id, 'PowerRelease', json_encode(['k' => '%FORMKEY%']));"
                 }
             ]
         },

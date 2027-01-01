@@ -2,7 +2,7 @@
 
 Steuert ein Garagentor über einen HomeMatic-Schaltaktor (Impuls auf den Schalteingang des Antriebs), führt den Torzustand nach, öffnet bei Anrufen freigegebener Rufnummern über den FRITZ!Box-Anrufmonitor und fährt eine Lüftungsposition über die Laufzeit an.
 
-Autor: Zerfasm · Version 1.6.8
+Autor: Zerfasm · Version 1.6.9
 
 Ausgelegt für: IP-Symcon 9, RaspberryMatic, HM-LC-Sw1-Pl-CT-R1, HomeMatic-Fensterkontakt, HM-PB-6-WM55. Mindestens IP-Symcon 7.1 (wegen der eigenen Kachel).
 
@@ -26,6 +26,7 @@ Danach: *Objekt hinzufügen > Instanz > Garagentor*. Symcon legt dabei automatis
    - Die gemessene Zeit gilt sofort und steht danach im Feld *Laufzeit Auf* bzw. *Laufzeit Zu*. Du kannst sie dort auch von Hand anpassen.
 6. **Lüftung:** *Lüftungsposition in Prozent der Laufzeit Auf* einstellen (1 bis 50 %) und mit dem Button *Lüftung* testen. 20 % sind bei 22 s Laufzeit 4,4 s Fahrt. Beim Update wird die bisherige Zeit in ms einmalig umgerechnet.
 7. **Aktor-Prüfung (optional):** Unter *Geräte* die Variable `UNREACH` des Aktors wählen (Wartungskanal 0 des Geräts). Ist eine Duty-Cycle-Variable vorhanden, zum Beispiel eine Systemvariable der RaspberryMatic, kann auch sie gewählt werden. Ist der Aktor nicht erreichbar oder der Duty Cycle zu hoch, sendet das Modul keinen Impuls und meldet das sofort.
+   Optional überwacht das Modul auch die Kontakte: `LOWBAT` (bei HmIP `LOW_BAT`) und `UNREACH` aus dem Wartungskanal 0 des Fensterkontakts wählen. Ist die Batterie schwach oder der Kontakt nicht erreichbar, kommt eine Meldung, und Wochenplan und Feuchte-Automatik starten nicht. Von Hand lässt sich das Tor weiter bedienen. Ist der Kontakt während einer automatischen Lüftung nicht erreichbar, schließt das Modul nicht von selbst, sondern meldet das. Gibt es den optionalen Kontakt ganz unten, wird er genauso überwacht. Die Zentrale bemerkt einen Ausfall des Kontakts unter Umständen erst mit Verzögerung.
 8. **Benachrichtigung:** Die gewünschten Kanäle einschalten (Symcon-App über die Kachel-Visualisierung, Telegram, Pushover) und unter *Ereignisse* festlegen, wofür eine Nachricht kommen soll.
 
 ## Handsender
@@ -117,7 +118,14 @@ Verglichen wird die absolute Feuchte, weil kalte Außenluft mit 90 % relativer F
 Mit dem Schalter *Feuchte-Automatik* (Kachel oder Variable *Feuchte-Automatik aktiv*, Standard aus) prüft das Modul im eingestellten Abstand (Standard alle 30 Minuten) die Sensoren und lüftet, sobald die Werte passen. Es gelten dieselben Sensoren und Grenzwerte wie bei der Feuchtesteuerung. Dazu kommen:
 - eine Höchstdauer pro Lüftung (Standard 15 Minuten),
 - eine Mindestpause nach jeder Lüftung (Standard 60 Minuten),
-- ein erlaubtes Zeitfenster (Standard 08:00 bis 20:00, leer = immer).
+- eine Liste erlaubter Zeiten mit Wochentagen, „Von“ und „Bis“ (beliebig viele Zeilen, Standard täglich 08:00 bis 20:00). Das frühere einzelne Zeitfenster wird beim Update als erste Zeile übernommen.
+
+So gelten die Zeiten:
+- Die Automatik **startet** nur innerhalb einer aktiven Zeile. Ohne gültige Zeile startet sie nie.
+- „Bis“ gilt für den Start. Eine Lüftung, die kurz vorher beginnt, läuft noch zu Ende. Bei 15 Minuten Höchstdauer und 60 Sekunden Vorwarnung ist das Tor spätestens etwa 17 Minuten nach „Bis“ zu. Ausnahme: Das automatische Schließen ist ausgeschaltet oder wurde aus Sicherheitsgründen abgebrochen, dann kommt eine Meldung.
+- Ein Zeitraum über Mitternacht (zum Beispiel 20:00 bis 06:00) gehört zu dem Tag, an dem er beginnt. `00:00` bis `24:00` ist der ganze Tag.
+- Zu Beginn eines Zeitraums prüft das Modul sofort, danach im eingestellten Abstand.
+- Zeilen ohne Wochentag oder mit ungültiger Uhrzeit werden ignoriert und im Ereignisprotokoll genannt.
 
 Wie beim Wochenplan startet die Automatik nur, wenn das Tor **zu** ist und seit mindestens 60 Sekunden ununterbrochen zu war. Fährt das Tor oder steht es offen, sendet sie keinen Impuls.
 
@@ -171,6 +179,27 @@ Der Aktor gibt nur Impulse, deshalb führt das Modul einen Zustandsautomaten: Ge
 Wird das Tor direkt am Antrieb bewegt (Handsender des Antriebs, Wandtaster), erkennt das Modul das, sobald es am Kontakt vorbeifährt. Fahrten nur oberhalb oder nur unterhalb davon kann es nicht sehen. Dann den Status unten im Formular korrigieren oder das Tor einmal schließen.
 
 Hinweis zur Lüftung: Liegt die Lüftungsposition so tief, dass der Kontakt noch „zu“ meldet, merkt sich das Modul das. Ein Neustart, „Übernehmen“ im Formular oder ein Neuverbinden der FRITZ!Box setzt den Status dann nicht mehr fälschlich auf „Geschlossen“. Ändert sich der Status beim Neustart wegen des Kontakts, steht das im Ereignisprotokoll.
+
+## Schutz nach Stromausfall
+
+Manche Antriebe kennen nach einem Stromausfall ihre Position nicht mehr und fahren beim nächsten Impuls anders als erwartet. Bei Verdacht auf einen Ausfall sperrt das Modul deshalb die Lüftung: Automatik, Wochenplan und von Hand. Öffnen, Schließen und Stopp gehen weiter. Steht das Tor gerade in der Lüftung, schließt es nicht von selbst, sondern du bekommst eine Meldung.
+
+**Wieder frei** ist die Lüftung, wenn das Tor über das Modul einmal ganz auf und danach ohne Unterbrechung ganz zu gefahren ist. Der Kontakt muss dabei „zu“ melden, und zwar etwa zur gewohnten Zeit. Fahrten mit dem Handsender des Antriebs zählen nicht. Bleib bei diesen Fahrten beim Tor. Ob es wirklich ganz oben war, kann das Modul nur aus der Laufzeit schließen. Im Formular lässt sich die Sperre auch von Hand aufheben.
+
+**Als Verdacht gilt:**
+- Der Aktor meldet seinen Status, ohne dass das Modul einen Impuls gesendet hat. HomeMatic-Schaltaktoren tun das, wenn sie wieder Strom bekommen.
+- Die `UNREACH`-Variable des Aktors wird wahr (falls gewählt).
+- Symcon wurde nicht ordentlich beendet, also durch Stromausfall oder Absturz. Ein normaler Neustart zählt nicht.
+- Eine frei wählbare Variable meldet einen Ausfall, zum Beispiel von einer USV.
+- Du drückst im Formular *Stromausfall melden*.
+
+**Nicht erkannt wird ein Ausfall unter anderem, wenn**
+- nur der Antrieb stromlos war, der Aktor aber nicht (anderer Stromkreis, Stecker gezogen),
+- die Statusmeldung des Aktors verloren geht, zum Beispiel weil Zentrale oder Symcon noch starten, und auch kein anderes Anzeichen zutrifft,
+- der Ausfall nur die Garage trifft, während Symcon gerade neu startet (in den ersten 5 Minuten zählen Statusmeldungen des Aktors nicht), oder kurz nach einem Impuls des Moduls (30 Sekunden),
+- der Rechner kurz nach dem Start von Symcon wieder ausfällt, bevor Symcon seine Einstellungen gespeichert hat (Standard alle 10 Minuten).
+
+Umgekehrt kann auch eine Funkstörung oder ein Neustart der Zentrale die Sperre auslösen. Passiert das zu oft, schalte *Statusmeldung des Aktors* aus. Prüfe nach der Einrichtung einmal, ob es bei dir funktioniert: Sicherung der Garage bei geschlossenem Tor für eine Minute ausschalten. Kurz danach muss „Verdacht auf Stromausfall“ im Ereignisprotokoll stehen.
 
 ## Datenschutz
 

@@ -19,6 +19,8 @@
     .gar-pin { display: none; grid-template-columns: 2fr 1fr 1fr; gap: 6px; }
     .gar-pin input { min-width: 0; border: 1px solid var(--gar-accent); background: transparent; color: var(--gar-text); border-radius: 8px; padding: 8px; font: inherit; }
     .gar-notice { min-height: 0; }
+    .gar-hint { white-space: normal; opacity: 1; }
+    .gar-hint:empty { display: none; }
     .gar-switches { display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px; }
 </style>
 <div class="gar">
@@ -53,6 +55,7 @@
         <button class="gar-btn" type="button" onclick="garPinClose()">Abbrechen</button>
     </form>
     <div class="gar-sub gar-warn gar-notice" id="gar-notice"></div>
+    <div class="gar-sub gar-warn gar-hint" id="gar-hint"></div>
     <div class="gar-row">
         <span id="gar-nearby" class="gar-sub"></span>
         <div id="gar-climate" class="gar-sub"></div>
@@ -161,6 +164,9 @@
         }
         if (d.contact !== undefined) {
             document.getElementById('gar-contact').textContent = 'Kontakt: ' + (d.contact ? 'zu' : 'nicht zu');
+        }
+        if (d.hint !== undefined) {
+            document.getElementById('gar-hint').textContent = d.hint;
         }
         if (d.climate !== undefined) {
             document.getElementById('gar-climate').textContent = d.climate;
