@@ -2,7 +2,7 @@
 
 Steuert ein Garagentor über einen HomeMatic-Schaltaktor (Impuls auf den Schalteingang des Antriebs), führt den Torzustand nach, öffnet bei Anrufen freigegebener Rufnummern über den FRITZ!Box-Anrufmonitor und fährt eine Lüftungsposition über die Laufzeit an.
 
-Autor: Zerfasm · Version 1.6.9
+Autor: Zerfasm · Version 1.6.10
 
 Ausgelegt für: IP-Symcon 9, RaspberryMatic, HM-LC-Sw1-Pl-CT-R1, HomeMatic-Fensterkontakt, HM-PB-6-WM55. Mindestens IP-Symcon 7.1 (wegen der eigenen Kachel).
 
@@ -213,9 +213,10 @@ Umgekehrt kann auch eine Funkstörung oder ein Neustart der Zentrale die Sperre 
 
 - **Lüftung nur aus geschlossenem Tor:** Fährt das Tor oder steht es offen, sendet *Lüftung* keinen Impuls. Ausnahme: Hat der Handsender des Antriebs das Tor gestartet, hält das Modul es bis zum Kontakt noch für geschlossen. *Lüftung* würde es in dieser Zeit stoppen und wieder zufahren. Zum Rausfahren deshalb einen Weg über das Modul benutzen.
 - **Sperre gegen Doppelauslösung:** Nach jedem Befehl, der das Tor bewegt, nimmt das Modul 2 Sekunden lang keinen weiteren Befehl an, egal auf welchem Weg (Kachel, Taster, Handsender, Anruf, Skript, Formular). Ignorierte Befehle stehen im Ereignisprotokoll. *Stopp* geht immer. Ein automatischer Start durch Wochenplan oder Feuchte-Automatik sperrt die Bedienung von Hand nicht. Läuft gerade noch ein Impuls, wartet der nächste, bis er vorbei ist (höchstens Impulsdauer + 0,5 s), damit der Antrieb ihn als eigenen Impuls erkennt. Handsender und Taster, die direkt am Antrieb hängen, kann das Modul nicht sperren.
-- Nur Anrufe auf die Garagen-Rufnummer zählen. Unterdrückte und unbekannte Nummern werden nie akzeptiert.
+- Nur Anrufe auf die Garagen-Rufnummer zählen. Ist keine eingetragen, wertet das Modul Anrufe auf alle deine Rufnummern aus. Dann warnt ein roter Hinweis im Formular unter *Anruf* und ein Eintrag im Protokoll. Unterdrückte und unbekannte Nummern werden nie akzeptiert.
 - Standardmäßig **öffnet ein Anruf nur**. Optional: Mit dem Schalter *Anruf darf schließen* (Kachel oder Variable) und der Spalte *Darf schließen* schließt ein Anruf das offene Tor (auch aus Lüftung oder Gestoppt), aber nur für die Nummern, bei denen das angehakt ist. Jede Schließung per Anruf wird gemeldet, die Lichtschranke sichert weiter ab. Wenn der Status unbekannt ist oder eine Störung vorliegt, passiert per Anruf nichts.
 - Zwischen zwei Öffnungen per Anruf liegen mindestens 60 s. Nach 5 Öffnungen pro Stunde wird die Anrufsteuerung gesperrt und du bekommst eine Meldung. Beide Werte sind einstellbar.
+- Die Visualisierung kann nur die Bedienung und die Schalter der Kachel auslösen. Test, Einlernen, Statuskorrektur, *Protokoll leeren* und die Schutzeinstellungen gehen nur aus dem Konfigurationsformular. Kommt dort der Hinweis, das Formular neu zu öffnen, war es noch von vor einem Neustart offen.
 - Die Variable *Anrufsteuerung aktiv* sperrt alle Anrufe, z. B. im Urlaub.
 - Hinweis: Rufnummern lassen sich fälschen. Deshalb öffnen neue Einträge nur zusammen mit einer Bedingung, zum Beispiel dem Geofence. Halte die Garagen-Rufnummer geheim und lass dir jede Öffnung melden.
 
@@ -235,3 +236,5 @@ GAR_Impulse($id);     // Einzelimpuls
 GAR_GetState($id);    // 0 Geschlossen, 1 Öffnet, 2 Offen, 3 Schließt, 4 Gestoppt, 5 Lüftung, 6 Unbekannt, 7 Störung
 GAR_HandleCall($id, '01711234567', '5551234'); // Anruf aus einer anderen Quelle auswerten
 ```
+
+`GAR_TimerEvent` gehört zu den internen Timern des Moduls und ist nicht für eigene Skripte gedacht.

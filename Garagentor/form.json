@@ -203,8 +203,15 @@
         {
             "type": "ExpansionPanel",
             "caption": "Anruf (FRITZ!Box-Anrufmonitor)",
-            "expanded": "%UNSAFE_VISIBLE%",
+            "expanded": "%CALL_EXPANDED%",
             "items": [
+                {
+                    "type": "Label",
+                    "caption": "UNSICHER: Keine Garagen-Rufnummer eingetragen. Das Modul wertet Anrufe auf alle deine Rufnummern aus. Bitte unten die Garagen-Rufnummer eintragen.",
+                    "bold": true,
+                    "color": 13369344,
+                    "visible": "%TARGET_VISIBLE%"
+                },
                 {
                     "type": "Label",
                     "caption": "%UNSAFE%",
@@ -1190,7 +1197,7 @@
                 {
                     "type": "Button",
                     "caption": "Testansage (Text 'Offen')",
-                    "onClick": "IPS_RequestAction($id, 'AlexaTest', 0);"
+                    "onClick": "IPS_RequestAction($id, 'AlexaTest', json_encode(['k' => '%FORMKEY%']));"
                 }
             ]
         },
@@ -1360,7 +1367,7 @@
                 {
                     "type": "Button",
                     "caption": "Endlage erreicht",
-                    "onClick": "IPS_RequestAction($id, 'LearnStop', 0);"
+                    "onClick": "IPS_RequestAction($id, 'LearnStop', json_encode(['k' => '%FORMKEY%']));"
                 }
             ]
         },
@@ -1413,7 +1420,7 @@
                 {
                     "type": "Button",
                     "caption": "Anlernmodus beenden",
-                    "onClick": "IPS_RequestAction($id, 'TeachStop', 0);"
+                    "onClick": "IPS_RequestAction($id, 'TeachStop', json_encode(['k' => '%FORMKEY%']));"
                 }
             ]
         },
@@ -1490,7 +1497,7 @@
                 {
                     "type": "Button",
                     "caption": "Protokoll leeren",
-                    "onClick": "IPS_RequestAction($id, 'ClearLog', 0);"
+                    "onClick": "IPS_RequestAction($id, 'ClearLog', json_encode(['k' => '%FORMKEY%']));"
                 }
             ]
         },

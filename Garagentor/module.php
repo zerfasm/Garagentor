@@ -52,6 +52,8 @@ class Garagentor extends IPSModule
 
     private const CLIENT_SOCKET = '{3CFF0FD9-E306-41DB-9B5A-9D06D38576C3}';
     private const BUTTON_DEBOUNCE = 1.0;
+    // Nur diese Aktionen darf die Visualisierung auslösen, alle anderen brauchen den Formularschlüssel
+    private const VISU_ACTIONS = ['Control', 'OpenPin', 'CallControl', 'CallCloseActive', 'AlexaActive', 'VentPlanActive', 'HumAutoActive'];
     // Handsender (Sekunden): Pause, ab der ein langer Druck als neu gilt, und gemeinsame Sperre
     private const REMOTE_HOLD = 3.0;
     private const REMOTE_LOCK = 2.0;
@@ -280,6 +282,7 @@ class Garagentor extends IPSModule
         $this->RegisterAttributeInteger('LastCallerAt', 0);
         $this->RegisterAttributeBoolean('NumbersMasked', false);
         $this->RegisterAttributeBoolean('ConditionMigrated', false);
+        $this->RegisterAttributeBoolean('TargetWarned', false);
         $this->RegisterAttributeInteger('AlexaRepeats', 0);
         $this->RegisterAttributeFloat('OpenSince', 0.0);
         $this->RegisterAttributeInteger('OpenNotifyCount', 0);
@@ -306,9 +309,9 @@ class Garagentor extends IPSModule
         $this->RegisterAttributeFloat('KernelAt', 0.0);
         $this->RegisterAttributeFloat('ActorForeignAt', 0.0);
 
-        // Timer (rufen RequestAction mit dem Timernamen auf)
+        // Timer (rufen TimerEvent mit dem Timernamen auf)
         foreach (['SequenceTimer', 'MotionTimer', 'ConfirmTimer', 'PositionTimer', 'OpenTooLongTimer', 'ImpulseOffTimer', 'ReconnectTimer', 'NearbyTimer', 'PersistTimer', 'AlexaTimer', 'SafetyTimer', 'ScheduleTimer', 'VentCloseTimer', 'HumAutoTimer', 'LogTimer', 'TeachTimer', 'SettleTimer', 'BottomTimer', 'PowerTimer'] as $timer) {
-            $this->RegisterTimer($timer, 0, 'IPS_RequestAction($_IPS[\'TARGET\'], \'' . $timer . '\', 0);');
+            $this->RegisterTimer($timer, 0, 'GAR_TimerEvent($_IPS[\'TARGET\'], \'' . $timer . '\');');
         }
 
         $this->RequireParent(self::CLIENT_SOCKET);
@@ -374,6 +377,7 @@ class Garagentor extends IPSModule
         $this->cleanup();
         $this->SetTimerInterval('LogTimer', 3600000);
         $this->resumeTeach();
+        $this->checkTargetNumbers();
         // Einmalig: Rufnummern ohne Bedingung als "unsicher" kennzeichnen
         // und die Lüftungszeit in Prozent umrechnen
         if (!$this->ReadAttributeBoolean('ConditionMigrated') || !$this->ReadAttributeBoolean('HumTimesMigrated') || $this->ReadPropertyInteger('VentPercent') <= 0) {
@@ -467,7 +471,13 @@ class Garagentor extends IPSModule
         $form = file_get_contents(__DIR__ . '/form.json');
         $unsafe = $this->unsafeCallers();
         $unsafeText = 'UNSICHER: Diese Einträge öffnen allein über die Rufnummer, und Rufnummern lassen sich fälschen: ' . implode(', ', $unsafe) . '. Bitte eine Bedingung wählen und "Ohne Bedingung öffnen (unsicher)" ausschalten.';
-        $form = str_replace('"%UNSAFE_VISIBLE%"', count($unsafe) > 0 ? 'true' : 'false', $form);
+        $form = str_replace(
+            ['"%UNSAFE_VISIBLE%"', '"%TARGET_VISIBLE%"', '"%CALL_EXPANDED%"'],
+            array_map(function (bool $on) {
+                return $on ? 'true' : 'false';
+            }, [count($unsafe) > 0, $this->targetMissing(), count($unsafe) > 0 || $this->targetMissing()]),
+            $form
+        );
         $texts = [
             '%HOOK%'    => $this->hookPath(),
             '%LEARNED%' => $this->learnedInfo(),
@@ -577,6 +587,12 @@ class Garagentor extends IPSModule
 
     public function RequestAction($Ident, $Value)
     {
+        if (!in_array($Ident, self::VISU_ACTIONS, true)) {
+            if (!$this->formAllowed($Value)) {
+                return;
+            }
+            $Value = $this->formValue($Value);
+        }
         switch ($Ident) {
             case 'Control':
                 if ($this->pinActive() && !in_array((int) $Value, [self::CMD_CLOSE, self::CMD_STOP], true)) {
@@ -589,59 +605,35 @@ class Garagentor extends IPSModule
             case 'OpenPin':
                 $this->openWithPin((string) $Value);
                 break;
-            case 'PowerTimer':
-                $this->onPowerTimer();
-                break;
             case 'PowerReport':
-                if ($this->formAllowed($Value, true)) {
-                    $this->setPowerLock('im Formular gemeldet');
-                    $this->formMessage($this->powerLocked() ? 'Die Lüftung ist gesperrt, bis das Tor einmal ganz auf und ganz zu gefahren ist.' : 'Der Schutz nach Stromausfall ist ausgeschaltet.');
-                }
+                $this->setPowerLock('im Formular gemeldet');
+                $this->formMessage($this->powerLocked() ? 'Die Lüftung ist gesperrt, bis das Tor einmal ganz auf und ganz zu gefahren ist.' : 'Der Schutz nach Stromausfall ist ausgeschaltet.');
                 break;
             case 'PowerRelease':
-                if ($this->formAllowed($Value, true)) {
-                    $this->clearPowerLock('Formular', 'Sperre nach Stromausfall von Hand aufgehoben');
-                    $this->formMessage('Die Sperre ist aufgehoben.');
-                }
+                $this->clearPowerLock('Formular', 'Sperre nach Stromausfall von Hand aufgehoben');
+                $this->formMessage('Die Sperre ist aufgehoben.');
                 break;
             case 'PinSet':
-                $this->setPin($Value);
+                $this->setPin((string) $Value);
                 break;
             case 'PinClear':
-                if ($this->formAllowed($Value, true)) {
-                    $this->WriteAttributeString('PinHash', '');
-                    $this->WriteAttributeString('PinState', '{}');
-                    $this->addLog('Formular', 'PIN für die Visualisierung gelöscht');
-                    $this->UpdateFormField('PinInfo', 'caption', $this->pinInfo());
-                    $this->updateTile();
-                    $this->formMessage('PIN gelöscht. Das Tor lässt sich in der Visualisierung wieder ohne PIN öffnen.');
-                }
+                $this->WriteAttributeString('PinHash', '');
+                $this->WriteAttributeString('PinState', '{}');
+                $this->addLog('Formular', 'PIN für die Visualisierung gelöscht');
+                $this->UpdateFormField('PinInfo', 'caption', $this->pinInfo());
+                $this->updateTile();
+                $this->formMessage('PIN gelöscht. Das Tor lässt sich in der Visualisierung wieder ohne PIN öffnen.');
                 break;
             case 'TeachStart':
-                if ($this->formAllowed($Value, true)) {
-                    $this->startTeach();
-                }
+                $this->startTeach();
                 break;
             case 'TeachStop':
-            case 'TeachTimer':
                 $this->endTeach();
-                break;
-            case 'LogTimer':
-                $this->cleanup();
                 break;
             case 'CallControl':
                 $this->SetValue('CallControl', (bool) $Value);
                 $this->addLog('Visualisierung', 'Anrufsteuerung ' . ($Value ? 'aktiviert' : 'gesperrt'));
                 $this->updateTile();
-                break;
-            case 'ScheduleTimer':
-                $this->onScheduleTimer();
-                break;
-            case 'VentCloseTimer':
-                $this->onVentCloseTimer();
-                break;
-            case 'HumAutoTimer':
-                $this->onHumAutoTimer();
                 break;
             case 'HumAutoActive':
                 $this->SetValue('HumAutoActive', (bool) $Value);
@@ -668,14 +660,74 @@ class Garagentor extends IPSModule
             case 'SendNotification':
                 $this->deliverNotification((string) $Value);
                 break;
-            case 'ReconnectTimer':
-                $this->reconnect();
+            case 'AlexaSay':
+                $this->alexaDeliver((string) $Value);
                 break;
-            case 'NearbyTimer':
-                $this->SetTimerInterval('NearbyTimer', 0);
-                $this->SetValue('Nearby', false);
-                $this->addLog('Geofence', 'In der Nähe nach Zeitablauf zurückgesetzt');
-                $this->updateTile();
+            case 'AlexaTest':
+                $this->alexaAnnounce($this->alexaText('AlexaTextOpen'), true);
+                $this->formMessage('Testansage gesendet.');
+                break;
+            case 'LearnReset':
+                $this->WriteAttributeInteger('LearnedOpen', 0);
+                $this->WriteAttributeInteger('LearnedClose', 0);
+                $this->WriteAttributeString('MarkUp', '[]');
+                $this->WriteAttributeString('MarkDown', '[]');
+                $this->UpdateFormField('LearnedInfo', 'caption', $this->learnedInfo());
+                $this->addLog('Einlernen', 'Gelernte Laufzeiten gelöscht, es gelten die Werte aus dem Formular');
+                $this->formMessage('Gelernte Laufzeiten gelöscht.');
+                break;
+            case 'LearnClose':
+                $this->learnCloseStart();
+                break;
+            case 'LearnOpenStart':
+                $this->learnOpenStart();
+                break;
+            case 'LearnStop':
+            case 'LearnCloseStop':
+                $mode = $this->ReadAttributeString('LearnMode');
+                if ($mode === 'close') {
+                    $this->learnCloseStop();
+                } elseif ($mode === 'open') {
+                    $this->learnOpenStop();
+                } else {
+                    $this->formMessage('Es läuft keine Messung. Bitte zuerst "Laufzeit Zu messen" oder "Laufzeit Auf messen" starten.');
+                }
+                break;
+            case 'LearnOpenStop':
+                $this->learnOpenStop();
+                break;
+            case 'TestImpulse':
+                $this->runCommand(self::CMD_IMPULSE, 'Test');
+                break;
+            case 'TestCall':
+                $this->HandleCall((string) $Value, '');
+                // Kann im Anlernmodus eine volle Rufnummer enthalten, daher nicht in den Debug
+                $this->formMessage('Testanruf ausgewertet: ' . $this->GetValue('LastCaller'), false);
+                break;
+            case 'ClearLog':
+                $this->WriteAttributeString('Log', '[]');
+                $this->renderLog();
+                break;
+            case 'SetState':
+                // Manuelle Korrektur aus dem Formular
+                $this->cancelSequence();
+                $this->applyState((int) $Value, in_array((int) $Value, [self::ST_OPEN, self::ST_STOPPED, self::ST_VENT, self::ST_OPENING], true) ? 1 : -1);
+                $this->addLog('Formular', 'Status manuell gesetzt: ' . self::STATE_NAMES[(int) $Value]);
+                break;
+            default:
+                throw new Exception('Ungültiger Ident: ' . $Ident);
+        }
+    }
+
+    /**
+     * Ereignisse der internen Timer. Eigene Funktion statt RequestAction, damit nur Symcon selbst sie auslöst.
+     * Nicht für eigene Skripte gedacht.
+     */
+    public function TimerEvent(string $Name): void
+    {
+        switch ($Name) {
+            case 'TeachTimer':
+                $this->endTeach();
                 break;
             case 'SequenceTimer':
                 $this->processSequence();
@@ -697,8 +749,35 @@ class Garagentor extends IPSModule
                 $this->SetTimerInterval('ImpulseOffTimer', 0);
                 @HM_WriteValueBoolean($this->ReadPropertyInteger('ActorID'), 'STATE', false);
                 break;
+            case 'ReconnectTimer':
+                $this->reconnect();
+                break;
+            case 'NearbyTimer':
+                $this->SetTimerInterval('NearbyTimer', 0);
+                $this->SetValue('Nearby', false);
+                $this->addLog('Geofence', 'In der Nähe nach Zeitablauf zurückgesetzt');
+                $this->updateTile();
+                break;
+            case 'PersistTimer':
+                $this->persistLearnedRuntimes();
+                break;
+            case 'AlexaTimer':
+                $this->onAlexaTimer();
+                break;
             case 'SafetyTimer':
                 $this->onSafetyTimer();
+                break;
+            case 'ScheduleTimer':
+                $this->onScheduleTimer();
+                break;
+            case 'VentCloseTimer':
+                $this->onVentCloseTimer();
+                break;
+            case 'HumAutoTimer':
+                $this->onHumAutoTimer();
+                break;
+            case 'LogTimer':
+                $this->cleanup();
                 break;
             case 'SettleTimer':
                 $this->onSettleTimer();
@@ -706,80 +785,11 @@ class Garagentor extends IPSModule
             case 'BottomTimer':
                 $this->onBottomTimer();
                 break;
-            case 'AlexaTimer':
-                $this->onAlexaTimer();
-                break;
-            case 'AlexaSay':
-                $this->alexaDeliver((string) $Value);
-                break;
-            case 'AlexaTest':
-                $this->alexaAnnounce($this->alexaText('AlexaTextOpen'), true);
-                $this->formMessage('Testansage gesendet.');
-                break;
-            case 'PersistTimer':
-                $this->persistLearnedRuntimes();
-                break;
-            case 'LearnReset':
-                $this->WriteAttributeInteger('LearnedOpen', 0);
-                $this->WriteAttributeInteger('LearnedClose', 0);
-                $this->WriteAttributeString('MarkUp', '[]');
-                $this->WriteAttributeString('MarkDown', '[]');
-                $this->UpdateFormField('LearnedInfo', 'caption', $this->learnedInfo());
-                $this->addLog('Einlernen', 'Gelernte Laufzeiten gelöscht, es gelten die Werte aus dem Formular');
-                $this->formMessage('Gelernte Laufzeiten gelöscht.');
-                break;
-            case 'LearnClose':
-                if ($this->formAllowed($Value)) {
-                    $this->learnCloseStart();
-                }
-                break;
-            case 'LearnOpenStart':
-                if ($this->formAllowed($Value)) {
-                    $this->learnOpenStart();
-                }
-                break;
-            case 'LearnStop':
-            case 'LearnCloseStop':
-                $mode = $this->ReadAttributeString('LearnMode');
-                if ($mode === 'close') {
-                    $this->learnCloseStop();
-                } elseif ($mode === 'open') {
-                    $this->learnOpenStop();
-                } else {
-                    $this->formMessage('Es läuft keine Messung. Bitte zuerst "Laufzeit Zu messen" oder "Laufzeit Auf messen" starten.');
-                }
-                break;
-            case 'LearnOpenStop':
-                $this->learnOpenStop();
-                break;
-            case 'TestImpulse':
-                if ($this->formAllowed($Value)) {
-                    $this->runCommand(self::CMD_IMPULSE, 'Test');
-                }
-                break;
-            case 'TestCall':
-                if ($this->formAllowed($Value)) {
-                    $this->HandleCall((string) $this->formValue($Value), '');
-                    // Kann im Anlernmodus eine volle Rufnummer enthalten, daher nicht in den Debug
-                    $this->formMessage('Testanruf ausgewertet: ' . $this->GetValue('LastCaller'), false);
-                }
-                break;
-            case 'ClearLog':
-                $this->WriteAttributeString('Log', '[]');
-                $this->renderLog();
-                break;
-            case 'SetState':
-                // Manuelle Korrektur aus dem Formular
-                if (!$this->formAllowed($Value)) {
-                    break;
-                }
-                $Value = $this->formValue($Value);
-                $this->cancelSequence();
-                $this->applyState((int) $Value, in_array((int) $Value, [self::ST_OPEN, self::ST_STOPPED, self::ST_VENT, self::ST_OPENING], true) ? 1 : -1);
-                $this->addLog('Formular', 'Status manuell gesetzt: ' . self::STATE_NAMES[(int) $Value]);
+            case 'PowerTimer':
+                $this->onPowerTimer();
                 break;
             default:
-                throw new Exception('Ungültiger Ident: ' . $Ident);
+                throw new Exception('Ungültiger Timer: ' . $Name);
         }
     }
 
@@ -833,7 +843,7 @@ class Garagentor extends IPSModule
         $this->SendDebug('Anruf', 'Anrufer=' . $this->maskNumber($callerNorm) . ' Ziel=' . $this->maskNumber($calledNorm), 0);
 
         // Nur Anrufe auf die Garagen-Rufnummer(n)
-        $targets = array_filter(array_map('trim', explode(',', $this->ReadPropertyString('TargetNumbers'))));
+        $targets = $this->targetNumbers();
         if (count($targets) > 0 && $Called !== '') {
             $hit = false;
             foreach ($targets as $target) {
@@ -2459,7 +2469,7 @@ class Garagentor extends IPSModule
         $this->SendDebug('Benachrichtigung', $title . ': ' . $text, 0);
         // Im Hintergrund senden, damit Telegram/Pushover nie eine Impulsfolge verzögern
         $payload = json_encode(['title' => $title, 'text' => $text, 'priority' => $priority]);
-        IPS_RunScriptText('IPS_RequestAction(' . $this->InstanceID . ', \'SendNotification\', ' . var_export($payload, true) . ');');
+        IPS_RunScriptText('IPS_RequestAction(' . $this->InstanceID . ', \'SendNotification\', ' . var_export($this->keyed($payload), true) . ');');
     }
 
     private function deliverNotification(string $payload): void
@@ -2700,6 +2710,34 @@ class Garagentor extends IPSModule
     }
 
     // ------------------------------------------------------------------
+    // Garagen-Rufnummer
+    // ------------------------------------------------------------------
+
+    private function targetNumbers(): array
+    {
+        return array_filter(array_map('trim', explode(',', $this->ReadPropertyString('TargetNumbers'))));
+    }
+
+    /** Anrufe sind eingerichtet, aber keine Garagen-Rufnummer eingetragen: Dann zählt jede angerufene Nummer. */
+    private function targetMissing(): bool
+    {
+        return count($this->targetNumbers()) === 0
+            && (trim($this->ReadPropertyString('FritzHost')) !== '' || count(json_decode($this->ReadPropertyString('Whitelist'), true) ?: []) > 0);
+    }
+
+    /** Warnung ins Protokoll, einmal je Auftreten. */
+    private function checkTargetNumbers(): void
+    {
+        $missing = $this->targetMissing();
+        if ($missing && !$this->ReadAttributeBoolean('TargetWarned')) {
+            $text = 'UNSICHER: Keine Garagen-Rufnummer eingetragen. Das Modul wertet Anrufe auf alle deine Rufnummern aus. Bitte im Formular unter "Anruf" eintragen.';
+            $this->addLog('Sicherheit', $text);
+            $this->LogMessage($text, KL_WARNING);
+        }
+        $this->WriteAttributeBoolean('TargetWarned', $missing);
+    }
+
+    // ------------------------------------------------------------------
     // Anruf ohne Bedingung
     // ------------------------------------------------------------------
 
@@ -2769,12 +2807,8 @@ class Garagentor extends IPSModule
             : 'Keine PIN gesetzt: Jeder mit Zugriff auf die Visualisierung kann das Tor öffnen.';
     }
 
-    private function setPin($value): void
+    private function setPin(string $pin): void
     {
-        if (!$this->formAllowed($value, true)) {
-            return;
-        }
-        $pin = (string) $this->formValue($value);
         if (!preg_match('/^\d{4,12}$/D', $pin)) {
             $this->formMessage('Die PIN muss aus 4 bis 12 Ziffern bestehen. Empfohlen sind mindestens 6.');
             return;
@@ -2872,6 +2906,12 @@ class Garagentor extends IPSModule
         return $key;
     }
 
+    /** Wert mit Schlüssel für Aufträge, die das Modul sich selbst im Hintergrund gibt. */
+    private function keyed(string $value): string
+    {
+        return json_encode(['k' => $this->formKey(), 'v' => $value]);
+    }
+
     /** Wert einer Formular-Aktion: {"k": Schlüssel, "v": Wert} oder direkt der Wert. */
     private function formValue($value)
     {
@@ -2879,15 +2919,9 @@ class Garagentor extends IPSModule
         return is_array($data) ? ($data['v'] ?? '') : $value;
     }
 
-    /**
-     * Aktionen, die das Tor bewegen oder Schutzfunktionen ändern, sind bei gesetzter PIN
-     * ($always: immer) nur aus dem Konfigurationsformular erlaubt.
-     */
-    private function formAllowed($value, bool $always = false): bool
+    /** Alle Aktionen außer denen der Visualisierung sind nur mit dem Formularschlüssel erlaubt. */
+    private function formAllowed($value): bool
     {
-        if (!$always && !$this->pinActive()) {
-            return true;
-        }
         $data = is_string($value) ? json_decode($value, true) : null;
         $key = $this->GetBuffer('FormKey');
         if ($key !== '' && is_array($data) && is_string($data['k'] ?? null) && hash_equals($key, $data['k'])) {
@@ -3294,7 +3328,7 @@ class Garagentor extends IPSModule
             return;
         }
         $this->addLog('Alexa', $text);
-        IPS_RunScriptText('IPS_RequestAction(' . $this->InstanceID . ', \'AlexaSay\', ' . var_export($text, true) . ');');
+        IPS_RunScriptText('IPS_RequestAction(' . $this->InstanceID . ', \'AlexaSay\', ' . var_export($this->keyed($text), true) . ');');
     }
 
     private function alexaDeliver(string $text): void
